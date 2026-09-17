@@ -4,11 +4,27 @@
    data does not pass through here; that lives in IndexedDB and the outbox
    inside the page. Bump CACHE when you deploy so old shells are cleared out. */
 
-const CACHE = 'bookstore-shell-v4';
+const CACHE = 'bookstore-shell-v5';
 
 const SHELL = [
   './',
   './index.html',
+  './app.css',
+  './js/01-config.js',
+  './js/02-storage.js',
+  './js/03-sync.js',
+  './js/04-auth.js',
+  './js/05-shell.js',
+  './js/06-inventory.js',
+  './js/07-customers.js',
+  './js/08-billing.js',
+  './js/09-sales.js',
+  './js/10-credit.js',
+  './js/11-dashboard.js',
+  './js/12-settings.js',
+  './js/13-widgets.js',
+  './js/14-utils.js',
+  './js/15-boot.js',
   './vendor/supabase.js',
   './fonts/open-sans-latin-400-normal.woff2',
   './fonts/open-sans-latin-600-normal.woff2',
