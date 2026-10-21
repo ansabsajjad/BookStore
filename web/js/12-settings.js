@@ -262,7 +262,10 @@ function askConfirm(opts){
   const okBtn = document.getElementById('confirmOk');
   okBtn.textContent = opts.confirmText || 'Delete';
   okBtn.className = 'btn ' + (kind === 'neutral' ? '' : 'danger');
-  document.getElementById('confirmCancel').textContent = opts.cancelText || 'Cancel';
+  const cancelBtn = document.getElementById('confirmCancel');
+  cancelBtn.textContent = opts.cancelText || 'Cancel';
+  /* alertOnly: a notice with a single OK button (e.g. why something cannot be deleted). */
+  cancelBtn.style.display = opts.alertOnly ? 'none' : '';
   modal.classList.add('show');
   setTimeout(()=>okBtn.focus(), 0);
   return new Promise(resolve=>{ confirmResolve = resolve; });

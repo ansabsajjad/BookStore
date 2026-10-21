@@ -622,7 +622,7 @@
 
   /* ============================ CONFIRM MODAL ============================ */
   #confirm-modal{
-    display:none; position:fixed; inset:0; z-index:120;
+    display:none; position:fixed; inset:0; z-index:250; /* above #login-screen (200): the account-switch warning is asked from there */
     align-items:center; justify-content:center; padding:20px;
     background:color-mix(in oklab, var(--brand-navy) 55%, transparent);
     backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px);
@@ -700,15 +700,15 @@
   .totals .prev-credit{ color:var(--success); font-weight:600; }
   .totals > div > span{ margin-left:10px; }
 
-  #pay-modal, #return-modal{
+  #pay-modal, #return-modal, #cust-modal{
     display:none; position:fixed; inset:0; z-index:115;
     align-items:center; justify-content:center; padding:20px;
     background:color-mix(in oklab, var(--brand-navy) 55%, transparent);
     backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px);
   }
-  #pay-modal.show, #return-modal.show{ display:flex; }
-  #pay-modal.show > *, #return-modal.show > *{ animation:pop .2s ease-out both; }
-  @media (prefers-reduced-motion: reduce){ #pay-modal.show > *, #return-modal.show > *{ animation:none; } }
+  #pay-modal.show, #return-modal.show, #cust-modal.show{ display:flex; }
+  #pay-modal.show > *, #return-modal.show > *, #cust-modal.show > *{ animation:pop .2s ease-out both; }
+  @media (prefers-reduced-motion: reduce){ #pay-modal.show > *, #return-modal.show > *, #cust-modal.show > *{ animation:none; } }
   .sheet-box{
     background:var(--paper); border-radius:var(--r-2xl);
     width:100%; max-width:520px; max-height:88vh; overflow:auto; padding:26px 28px;
@@ -884,3 +884,51 @@
     table.a4-items tbody tr, table.a4-items tfoot tr{ break-inside:avoid; }
     table.a4-items tfoot{ break-inside:avoid; }
   }
+
+  /* ---------- Date-range filter (Dashboard, Sales History) ---------- */
+  .range-head{ flex-wrap:wrap; margin-bottom:14px; }
+  .range-head h2{ margin:0; }
+  .range-caption{ font-family:var(--font-body); font-weight:400; margin-left:6px; }
+  .range-filter{
+    display:inline-flex; flex-wrap:wrap; gap:4px; padding:4px;
+    background:var(--fill); border:1px solid var(--line); border-radius:var(--r-pill);
+  }
+  .range-filter button{
+    min-height:32px; padding:0 14px; border:0; border-radius:var(--r-pill);
+    background:transparent; color:var(--sub);
+    font-family:inherit; font-size:0.8125rem; font-weight:600; line-height:1; cursor:pointer;
+    transition:background var(--dur), color var(--dur);
+  }
+  .range-filter button:hover{ color:var(--ink-strong); }
+  .range-filter button[aria-pressed="true"]{
+    background:var(--paper); color:var(--primary);
+    box-shadow:0 1px 3px color-mix(in oklab, var(--ink) 18%, transparent);
+  }
+  .range-filter button:focus-visible{ outline:2px solid var(--primary); outline-offset:1px; }
+  .range-custom{ margin:-4px 0 14px; }
+  .range-custom[hidden]{ display:none; }
+  .range-actions{ display:flex; gap:8px; flex-wrap:wrap; }
+  @media (max-width:640px){
+    .range-filter{ width:100%; justify-content:space-between; }
+    .range-filter button{ padding:0 10px; flex:1 1 auto; }
+    .range-actions{ width:100%; }
+    .range-actions .btn{ flex:1 1 0; }
+  }
+  #custFormError:empty{ display:none; }
+  #custFormError{ color:var(--error); }
+
+  /* Card title with a button beside it: title and button share one line,
+     and the content below starts a clear gap under the button. */
+  .card-head{ margin-bottom:16px; flex-wrap:wrap; }
+  .card-head h2{ margin:0; }
+
+  /* Phone box with a fixed +92 in front. The prefix sits over the input's
+     left padding, so the field keeps its normal size, focus ring and clear (×). */
+  .phone-field{ position:relative; }
+  .phone-field .phone-prefix{
+    position:absolute; left:1px; top:1px; bottom:1px; z-index:2;
+    display:flex; align-items:center; padding:0 10px 0 14px;
+    color:var(--ink-strong); font-weight:600; font-size:0.875rem;
+    border-right:1px solid var(--line); pointer-events:none;
+  }
+  .phone-field input{ padding-left:62px; }

@@ -4,7 +4,7 @@
    data does not pass through here; that lives in IndexedDB and the outbox
    inside the page. Bump CACHE when you deploy so old shells are cleared out. */
 
-const CACHE = 'bookstore-shell-v5';
+const CACHE = 'bookstore-shell-v6';
 
 const SHELL = [
   './',
@@ -39,7 +39,13 @@ const SHELL = [
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(c => c.addAll(SHELL))
+      /* One file at a time, not addAll(): addAll() fails the whole install if a
+         single file is missing (it did — web/fonts was never committed, so the
+         deployed site had no fonts), and then the app never works offline at
+         all. A missing font now just means the fallback font. */
+      .then(c => Promise.all(SHELL.map(url =>
+        c.add(url).catch(err => console.warn('sw: could not cache', url, err))
+      )))
       .then(() => self.skipWaiting())
   );
 });

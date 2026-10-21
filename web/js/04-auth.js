@@ -22,6 +22,35 @@ async function doLogin(){
   try{ ({ data, error } = await sb.auth.signInWithPassword({ email, password })); }
   catch(e){ errBox.textContent = 'Could not reach the server. Check your connection.'; return; }
   if(error){ errBox.textContent = error.message; return; }
+
+  /* The local copy (and its queue) belongs to whoever signed in last. That is
+     normally the same person signing back in after an expired session — then
+     everything is kept and the queue goes up. A DIFFERENT account must not
+     inherit it: its rows are stamped with the other account's id. */
+  let cached = null;
+  try{ cached = await cacheGet('user'); }catch(e){}
+  if(cached && cached.id && cached.id !== data.user.id){
+    let pending = 0;
+    try{ pending = await outboxCount(); }catch(e){}
+    if(pending){
+      const ok = await askConfirm({
+        title: 'Switch account and lose unsynced work?',
+        message: 'This device still holds <b>' + pending + ' unsynced change' + (pending===1?'':'s') + '</b> from '
+                 + '<b>' + escapeHtml(cached.email || 'another account') + '</b>. Signing in as a different account erases them. '
+                 + 'To keep them, cancel and sign in as ' + escapeHtml(cached.email || 'that account') + '.',
+        confirmText: 'Erase and switch'
+      });
+      if(!ok){
+        try{ await sb.auth.signOut(); }catch(e){}
+        errBox.textContent = 'Sign in as ' + (cached.email || 'the previous account') + ' to send the ' + pending + ' saved change' + (pending===1?'':'s') + '.';
+        return;
+      }
+    }
+    await clearLocal();
+    db = { books:[], sales:[], suppliers:[], purchases:[], customers:[], payments:[], returns:[], settings: Object.assign({}, DEFAULT_SETTINGS) };
+    cart = [];
+  }
+
   currentUser = data.user;
   await cachePut('user', { id: currentUser.id, email: currentUser.email });
   await afterLogin();
@@ -49,6 +78,9 @@ async function doLogout(){
 }
 
 async function afterLogin(){
+  reauthShown = false;
+  if(lastSyncError === 'auth') lastSyncError = '';
+  document.getElementById('login-error').textContent = '';
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app-root').classList.add('ready');
   await loadLocal();          // show the cached copy straight away, connection or not
@@ -78,8 +110,31 @@ async function checkExistingSession(){
   if(currentUser) await afterLogin();
 }
 
-/* ---------- Data loaders (Supabase) ---------- */
-async function refreshSettings(){
+/* ---------- Data loaders (Supabase) ----------
+   Each loader writes into `into` (the sync engine passes a fresh object and
+   swaps it in only when it is safe; db is the default for any other caller). */
+
+/* Supabase hands back at most 1000 rows per request (less if the project is
+   set lower), and says nothing about the rest. A shop passes 1000 sales
+   quickly, after which older bills — and the dues worked out from them —
+   would silently disappear. So read page after page until one comes back
+   empty. The id tiebreak keeps the paging stable when two rows share a date. */
+async function fetchAllRows(table, orderCol, ascending){
+  const PAGE = 1000;
+  const out = [];
+  for(let from = 0; ; ){
+    const { data, error } = await sb.from(table).select('*')
+      .order(orderCol, { ascending })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if(error) throw error;
+    if(!data || !data.length) break;
+    out.push(...data);
+    from += data.length;
+  }
+  return out;
+}
+async function refreshSettings(into = db){
   /* Deliberately not maybeSingle(): on a database left over from the old schema
      this table can hold more than one row per user, and maybeSingle() throws on
      that, which used to take the whole sync down with it. */
@@ -92,7 +147,7 @@ async function refreshSettings(){
     data = (res.data && res.data[0]) || null;
   }
   if(data){
-    db.settings = {
+    into.settings = {
       storeName: data.store_name || 'My Bookstore',
       phone: data.phone || '',
       address: data.address || '',
@@ -110,20 +165,18 @@ async function refreshSettings(){
   }
 }
 
-async function refreshBooks(){
-  const { data, error } = await sb.from('books').select('*').order('title');
-  if(error) throw error;
-  db.books = (data||[]).map(b=>({
+async function refreshBooks(into = db){
+  const data = await fetchAllRows('books', 'title', true);
+  into.books = (data||[]).map(b=>({
     id: b.id, title: b.title, author: b.author, isbn: b.isbn, category: b.category,
     cost: Number(b.cost)||0, price: Number(b.price)||0, stock: b.stock||0,
     reorderLevel: b.reorder_level!=null ? b.reorder_level : 3
   }));
 }
 
-async function refreshSales(){
-  const { data, error } = await sb.from('sales').select('*').order('sale_date', {ascending:false});
-  if(error) throw error;
-  db.sales = (data||[]).map(s=>({
+async function refreshSales(into = db){
+  const data = await fetchAllRows('sales', 'sale_date', false);
+  into.sales = (data||[]).map(s=>({
     id: s.id, receiptNo: s.receipt_no, date: s.sale_date, customer: s.customer, phone: s.phone,
     customerId: s.customer_id,
     items: s.items, subtotal: Number(s.subtotal), discType: s.disc_type, discInput: Number(s.disc_input),
@@ -133,43 +186,39 @@ async function refreshSales(){
   }));
 }
 
-async function refreshSuppliers(){
-  const { data, error } = await sb.from('suppliers').select('*').order('name');
-  if(error) throw error;
-  db.suppliers = (data||[]).map(s=>({ id:s.id, name:s.name, contact:s.contact, phone:s.phone, notes:s.notes }));
+async function refreshSuppliers(into = db){
+  const data = await fetchAllRows('suppliers', 'name', true);
+  into.suppliers = (data||[]).map(s=>({ id:s.id, name:s.name, contact:s.contact, phone:s.phone, notes:s.notes }));
 }
 
-async function refreshPurchases(){
+async function refreshPurchases(into = db){
   const { data, error } = await sb.from('purchases').select('*').order('purchase_date', {ascending:false}).limit(50);
   if(error) throw error;
-  db.purchases = (data||[]).map(p=>({
+  into.purchases = (data||[]).map(p=>({
     id:p.id, supplierId:p.supplier_id, bookId:p.book_id, bookTitle:p.book_title,
     qty:p.qty, costEach:Number(p.cost_each), date:p.purchase_date, notes:p.notes
   }));
 }
 
-async function refreshCustomers(){
-  const { data, error } = await sb.from('customers').select('*').order('name');
-  if(error) throw error;
-  db.customers = (data||[]).map(c=>({
+async function refreshCustomers(into = db){
+  const data = await fetchAllRows('customers', 'name', true);
+  into.customers = (data||[]).map(c=>({
     id:c.id, name:c.name, phone:c.phone, email:c.email,
     creditDays: c.credit_days != null ? Number(c.credit_days) : null
   }));
 }
 
-async function refreshPayments(){
-  const { data, error } = await sb.from('payments').select('*').order('paid_on', {ascending:false});
-  if(error) throw error;
-  db.payments = (data||[]).map(p=>({
+async function refreshPayments(into = db){
+  const data = await fetchAllRows('payments', 'paid_on', false);
+  into.payments = (data||[]).map(p=>({
     id:p.id, customerId:p.customer_id, saleId:p.sale_id, amount:Number(p.amount)||0,
     date:p.paid_on, method:p.method||'', note:p.note||''
   }));
 }
 
-async function refreshReturns(){
-  const { data, error } = await sb.from('returns').select('*').order('return_date', {ascending:false});
-  if(error) throw error;
-  db.returns = (data||[]).map(r=>({
+async function refreshReturns(into = db){
+  const data = await fetchAllRows('returns', 'return_date', false);
+  into.returns = (data||[]).map(r=>({
     id:r.id, saleId:r.sale_id, customerId:r.customer_id, date:r.return_date,
     items:r.items||[], amount:Number(r.amount)||0, refundMode:r.refund_mode||'ledger', note:r.note||''
   }));

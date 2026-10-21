@@ -8,22 +8,17 @@
 */
 
 /* ---------- Sales History ---------- */
+/* The range picker above the table (All time · Today · 7 Days · 30 Days ·
+   1 Year · Custom) decides what is listed, totalled and exported. */
 function getFilteredSales(){
-  const from = document.getElementById('salesFrom')?.value;
-  const to = document.getElementById('salesTo')?.value;
-  return db.sales.filter(s=>{
-    const d = new Date(s.date);
-    if(from && d < new Date(from+'T00:00:00')) return false;
-    if(to && d > new Date(to+'T23:59:59')) return false;
-    return true;
-  });
+  const b = rangeBounds('sales');
+  return db.sales.filter(s => inBounds(b, s.date));
 }
 
 function clearSalesFilter(){
   document.getElementById('salesFrom').value='';
   document.getElementById('salesTo').value='';
-  renderSales();
-  refreshClears();
+  setRange('sales', 'all');
 }
 
 function exportSalesCSV(){
@@ -43,7 +38,7 @@ function exportSalesCSV(){
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href=url;
-  a.download = 'sales-'+new Date().toISOString().slice(0,10)+'.csv';
+  a.download = 'sales-' + (rangeState.sales === 'all' ? 'all' : rangeState.sales) + '-' + dateInputValue(new Date()) + '.csv';
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -81,7 +76,7 @@ function renderSales(){
   document.getElementById('salesSummary').textContent =
     `${filtered.length} sales • ${money(totalRevenue)} billed`
     + (returnedHere ? ` • ${money(returnedHere)} returned • ${money(round2(totalRevenue - returnedHere))} net` : '')
-    + ' (in current filter)';
+    + ' (' + rangeLabel('sales') + ')';
   renderDashboard();
 }
 

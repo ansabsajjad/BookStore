@@ -16,7 +16,18 @@ if('serviceWorker' in navigator && !isDesktopApp && location.protocol.indexOf('h
   });
 }
 
+/* The confirm dialog sits inside #app-root in the markup, which is hidden
+   while the sign-in screen is up. Lift it to the top level so it can also be
+   asked from there (switching account with unsynced work). Its listeners
+   travel with it; its styles hang off its own id, not its parent. */
+(()=>{ const cm = document.getElementById('confirm-modal');
+       if(cm && cm.parentElement !== document.body) document.body.appendChild(cm); })();
+
 initCombos();
+initRangeFilters();
+guardPhoneInput('custPhone');
+guardPhoneInput('custFormPhone');
+guardPhoneInput('supPhone');
 enhanceClears();
 paintThemeButton();
 updateSyncBadge();

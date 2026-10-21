@@ -132,11 +132,14 @@ function resetSupplierForm(){
 async function saveSupplier(){
   const name = document.getElementById('supName').value.trim();
   if(!name){ toast('Supplier name is required'); return; }
+  const phone = phoneFromField('supPhone');
+  const phoneErr = phoneProblem(phone);
+  if(phoneErr){ toast(phoneErr); document.getElementById('supPhone').focus(); return; }
   const editId = document.getElementById('supEditId').value;
   const row = {
     name,
     contact: document.getElementById('supContact').value.trim(),
-    phone: document.getElementById('supPhone').value.trim(),
+    phone,
     notes: document.getElementById('supNotes').value.trim()
   };
   if(editId){
@@ -161,7 +164,7 @@ function editSupplier(id){
   document.getElementById('supEditId').value=s.id;
   document.getElementById('supName').value=s.name;
   document.getElementById('supContact').value=s.contact||'';
-  document.getElementById('supPhone').value=s.phone||'';
+  setPhoneField('supPhone', s.phone||'');
   document.getElementById('supNotes').value=s.notes||'';
   document.getElementById('supFormTitle').textContent='Edit Supplier';
   window.scrollTo(0,0);

@@ -121,13 +121,21 @@ function renderCart(){
 
 /* ---------- the credit half of the billing screen ---------- */
 
+/* Phones match in one normalised form, so "0300-1234567" or "+92 300 1234567"
+   typed at the till finds the customer saved as "0300 1234567". Exact text
+   still matches too, so an old record with an odd number is never lost. */
+function samePhone(a, b){
+  if(!a || !b) return false;
+  return samePhoneKey(a, b) || String(a).trim() === String(b).trim();
+}
+
 /* Mirrors exactly how completeSale() finds the customer, so the balance shown
    on screen belongs to the same person the sale will be filed under. */
 function billingCustomer(){
   const name  = (document.getElementById('custName')?.value || '').trim();
-  const phone = (document.getElementById('custPhone')?.value || '').trim();
+  const phone = phoneFromField('custPhone');
   if(!name) return null;
-  return (phone ? db.customers.find(c => c.phone && c.phone === phone)
+  return (phone ? db.customers.find(c => samePhone(c.phone, phone))
                 : db.customers.find(c => c.name.toLowerCase() === name.toLowerCase())) || null;
 }
 
@@ -194,7 +202,24 @@ function renderBillCredit(total){
   refreshClears();
 }
 
+/* One sale at a time. completeSale() waits on the local database several
+   times before it clears the cart, so a quick double-click (or Enter pressed
+   twice) used to ring the same cart up as two bills and take the stock off
+   twice. The second call is ignored while the first is still running. */
+let saleInProgress = false;
 async function completeSale(){
+  if(saleInProgress) return;
+  saleInProgress = true;
+  const btn = document.querySelector('button[onclick="completeSale()"]');
+  if(btn) btn.disabled = true;
+  try{ await ringUpSale(); }
+  finally{
+    saleInProgress = false;
+    if(btn) btn.disabled = false;
+  }
+}
+
+async function ringUpSale(){
   if(cart.length===0){ toast('Add items to the bill first'); return; }
   // validate stock
   for(const c of cart){
@@ -212,7 +237,14 @@ async function completeSale(){
   const total = subtotal-discAmt+taxAmt;
 
   const custNameInput = document.getElementById('custName').value.trim();
-  const custPhoneInput = document.getElementById('custPhone').value.trim();
+  const custPhoneInput = phoneFromField('custPhone');
+
+  /* A phone that belongs to a saved customer is accepted as it is (older
+     records may predate these checks); a new one has to be a real number. */
+  if(custPhoneInput && !db.customers.some(c => samePhone(c.phone, custPhoneInput))){
+    const phoneErr = phoneProblem(custPhoneInput);
+    if(phoneErr){ toast(phoneErr); document.getElementById('custPhone').focus(); return; }
+  }
 
   /* ---- credit side of the bill ---- */
   const existingCust = billingCustomer();
@@ -230,7 +262,7 @@ async function completeSale(){
 
   let customerId = null;
   if(custNameInput){
-    let existing = custPhoneInput ? db.customers.find(c=>c.phone && c.phone===custPhoneInput)
+    let existing = custPhoneInput ? db.customers.find(c=>samePhone(c.phone, custPhoneInput))
                                    : db.customers.find(c=>c.name.toLowerCase()===custNameInput.toLowerCase());
     if(existing){
       customerId = existing.id;
@@ -242,10 +274,11 @@ async function completeSale(){
     }
   }
 
+  const now = new Date();   // one moment for both, so the number matches the printed date
   const sale = {
     id: uid(),
-    receiptNo: nextReceiptNo(),
-    date: new Date().toISOString(),
+    receiptNo: nextReceiptNo(now),
+    date: now.toISOString(),
     customer: custNameInput || 'Walk-in customer',
     phone: custPhoneInput,
     customerId,
@@ -304,14 +337,41 @@ async function completeSale(){
 }
 
 /* Receipt numbers are minted here, not by the database, so a sale rung up with
-   no connection still prints a number. Highest existing number + 1. */
-function nextReceiptNo(){
-  let max = 1000;
-  db.sales.forEach(s=>{
-    const n = parseInt(String(s.receiptNo).replace(/[^0-9]/g,''), 10);
-    if(isFinite(n) && n > max) max = n;
-  });
-  return String(max + 1);
+   no connection still prints a number. Format:
+
+       20261021-170905-K7Q
+       date     time   till
+
+   The date and time are the moment of the sale (the till's own clock), and the
+   last part is a short code fixed to this device. Two tills — online or
+   offline — can never hand out the same number, even in the same second,
+   because their codes differ. Within one till, a second bill in the same
+   second gets -2, -3 … on the end. Old numbers (1001, 1002 …) stay as they are. */
+const DEVICE_CODE_KEY = 'bookstore-device-code';
+const DEVICE_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // no 0/O or 1/I — easy to read back over the phone
+let _deviceCode = null;
+function deviceCode(){
+  if(_deviceCode) return _deviceCode;
+  let code = '';
+  try{ code = localStorage.getItem(DEVICE_CODE_KEY) || ''; }catch(e){}
+  if(!/^[A-Z2-9]{3}$/.test(code)){
+    const bytes = new Uint8Array(3);
+    try{ crypto.getRandomValues(bytes); }catch(e){ for(let i=0;i<3;i++) bytes[i] = Math.floor(Math.random()*256); }
+    code = Array.from(bytes, b => DEVICE_CODE_CHARS[b % DEVICE_CODE_CHARS.length]).join('');
+    try{ localStorage.setItem(DEVICE_CODE_KEY, code); }catch(e){}   // signing out does not touch this
+  }
+  return _deviceCode = code;
+}
+
+function nextReceiptNo(when){
+  const d = when instanceof Date ? when : new Date();
+  const p = n => String(n).padStart(2, '0');
+  const base = d.getFullYear() + p(d.getMonth()+1) + p(d.getDate())
+             + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds())
+             + '-' + deviceCode();
+  const taken = new Set(db.sales.map(s => String(s.receiptNo)));
+  if(!taken.has(base)) return base;
+  for(let n = 2; ; n++) if(!taken.has(base + '-' + n)) return base + '-' + n;
 }
 
 /* ---------- Receipt ---------- */

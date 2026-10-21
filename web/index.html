@@ -105,7 +105,21 @@
       <div class="stat-grid" id="statGridMain"></div>
     </div>
     <div class="card">
-      <h2>Sales Performance</h2>
+      <div class="flex-between range-head">
+        <h2>Sales Performance <span class="muted range-caption" id="dashRangeCaption"></span></h2>
+        <div class="range-filter" role="group" aria-label="Date range" data-scope="dash">
+          <button type="button" data-range="all">All time</button>
+          <button type="button" data-range="today">Today</button>
+          <button type="button" data-range="7d">7 Days</button>
+          <button type="button" data-range="30d">30 Days</button>
+          <button type="button" data-range="1y">1 Year</button>
+          <button type="button" data-range="custom">Custom</button>
+        </div>
+      </div>
+      <div class="row cols-4 range-custom" id="dashCustom" hidden>
+        <div><label for="dashFrom">From</label><input type="date" id="dashFrom" onchange="renderDashboard()"></div>
+        <div><label for="dashTo">To</label><input type="date" id="dashTo" onchange="renderDashboard()"></div>
+      </div>
       <div class="stat-grid" id="statGridSales"></div>
     </div>
     <div class="row cols-2">
@@ -115,7 +129,7 @@
         <p class="muted" id="lowStockEmpty" style="display:none;">Nothing low on stock. 🎉</p>
       </div>
       <div class="card">
-        <h2>🏆 Top Selling Books</h2>
+        <h2>🏆 Top Selling Books <span class="muted range-caption" id="topSellersCaption"></span></h2>
         <div class="table-wrap narrow"><table><thead><tr><th>Title</th><th>Units Sold</th></tr></thead><tbody id="topSellersBody"></tbody></table></div>
         <p class="muted" id="topSellersEmpty" style="display:none;">No sales yet.</p>
       </div>
@@ -148,7 +162,7 @@
         </div>
         <div>
           <label>Customer Phone (optional)</label>
-          <input type="text" id="custPhone" placeholder="Phone number">
+          <div class="phone-field"><span class="phone-prefix" aria-hidden="true">+92</span><input type="tel" id="custPhone" placeholder="300 1234567" autocomplete="off" aria-label="Phone number after +92"></div>
         </div>
       </div>
 
@@ -270,7 +284,7 @@
       <div class="row cols-4">
         <div><label>Name *</label><input type="text" id="supName"></div>
         <div><label>Contact Person</label><input type="text" id="supContact"></div>
-        <div><label>Phone</label><input type="text" id="supPhone"></div>
+        <div><label for="supPhone">Phone</label><div class="phone-field"><span class="phone-prefix" aria-hidden="true">+92</span><input type="tel" id="supPhone" placeholder="300 1234567" autocomplete="off" aria-label="Phone number after +92"></div></div>
         <div><label>Notes</label><input type="text" id="supNotes"></div>
       </div>
       <div class="action-row" style="margin-top:12px;">
@@ -316,7 +330,10 @@
   <!-- CUSTOMERS TAB -->
   <div class="tab-pane" id="tab-customers" style="display:none;">
     <div class="card">
-      <h2>Customers</h2>
+      <div class="flex-between card-head">
+        <h2>Customers</h2>
+        <button class="btn" type="button" onclick="openCustomerModal()">+ Add Customer</button>
+      </div>
       <input class="search" type="text" id="custSearch" placeholder="Search customers..." oninput="renderCustomers()">
       <div class="table-wrap"><table>
         <thead><tr><th>Name</th><th>Phone</th><th>Total Spent</th><th>Orders</th><th>Balance</th><th></th></tr></thead>
@@ -363,11 +380,23 @@
         <h2>Sales History</h2>
         <span class="muted" id="salesSummary"></span>
       </div>
-      <div class="row cols-4 sales-filter">
-        <div><label>From</label><input type="date" id="salesFrom" onchange="renderSales()"></div>
-        <div><label>To</label><input type="date" id="salesTo" onchange="renderSales()"></div>
-        <div class="field-action"><label aria-hidden="true">&nbsp;</label><button class="btn secondary" onclick="clearSalesFilter()">Clear Filter</button></div>
-        <div class="field-action"><label aria-hidden="true">&nbsp;</label><button class="btn" onclick="exportSalesCSV()">⬇️ Export CSV</button></div>
+      <div class="flex-between range-head sales-range">
+        <div class="range-filter" role="group" aria-label="Date range" data-scope="sales">
+          <button type="button" data-range="all">All time</button>
+          <button type="button" data-range="today">Today</button>
+          <button type="button" data-range="7d">7 Days</button>
+          <button type="button" data-range="30d">30 Days</button>
+          <button type="button" data-range="1y">1 Year</button>
+          <button type="button" data-range="custom">Custom</button>
+        </div>
+        <div class="range-actions">
+          <button class="btn secondary" type="button" onclick="clearSalesFilter()">Clear Filter</button>
+          <button class="btn" type="button" onclick="exportSalesCSV()">⬇️ Export CSV</button>
+        </div>
+      </div>
+      <div class="row cols-4 sales-filter range-custom" id="salesCustom" hidden>
+        <div><label for="salesFrom">From</label><input type="date" id="salesFrom" onchange="renderSales()"></div>
+        <div><label for="salesTo">To</label><input type="date" id="salesTo" onchange="renderSales()"></div>
       </div>
       <div class="table-wrap" style="margin-top:10px;"><table>
         <thead><tr><th>Receipt #</th><th>Date</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th></th></tr></thead>
@@ -484,6 +513,27 @@
     <div class="confirm-actions">
       <button class="btn secondary" type="button" id="confirmCancel">Cancel</button>
       <button class="btn danger" type="button" id="confirmOk">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add / Edit Customer Modal -->
+<div id="cust-modal" role="dialog" aria-modal="true" aria-labelledby="custModalTitle">
+  <div class="sheet-box">
+    <h2 id="custModalTitle">Add Customer</h2>
+    <p class="muted" id="custModalHint">Saved customers can be picked by name or phone when billing.</p>
+    <div class="row cols-2" style="margin-top:12px;">
+      <div><label for="custFormName">Name *</label><input type="text" id="custFormName" placeholder="e.g. Ali Raza" autocomplete="off"></div>
+      <div><label for="custFormPhone">Phone</label><div class="phone-field"><span class="phone-prefix" aria-hidden="true">+92</span><input type="tel" id="custFormPhone" placeholder="300 1234567" autocomplete="off" aria-label="Phone number after +92"></div></div>
+    </div>
+    <div class="row cols-2" style="margin-top:10px;">
+      <div><label for="custFormEmail">Email</label><input type="email" id="custFormEmail" placeholder="optional" autocomplete="off"></div>
+      <div id="custFormCreditWrap"><label for="custFormCreditDays">Credit days</label><input type="number" id="custFormCreditDays" min="0" step="1" placeholder="Store default"></div>
+    </div>
+    <div class="sheet-note" id="custFormError" role="alert"></div>
+    <div class="sheet-actions">
+      <button class="btn secondary" type="button" onclick="closeCustomerModal()">Cancel</button>
+      <button class="btn" type="button" id="custFormSave" onclick="saveCustomer()">Save Customer</button>
     </div>
   </div>
 </div>

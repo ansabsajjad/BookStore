@@ -10,29 +10,35 @@
 /* ---------- Init ---------- */
 function init(){
   document.getElementById('todayDate').textContent = new Date().toLocaleDateString(undefined,{weekday:'short',year:'numeric',month:'short',day:'numeric'});
-  document.querySelectorAll('.tab-btn').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
-  document.getElementById('billSearch').addEventListener('input', renderBillSearch);
-  document.getElementById('discountValue').addEventListener('input', renderCart);
-  document.getElementById('discountType').addEventListener('change', onDiscountTypeChange);
-  document.getElementById('taxPct').addEventListener('input', renderCart);
-  /* Anything that changes who the bill is for, or how much has been handed
-     over, repaints the previous-balance block underneath the totals. */
-  ['custName','custPhone','amtReceived'].forEach(id=>{
-    const el = document.getElementById(id);
-    if(el){ el.addEventListener('input', renderCart); el.addEventListener('change', renderCart); }
-  });
-  document.getElementById('payAmount')?.addEventListener('input', updatePayPreview);
-  document.getElementById('duesSearch')?.addEventListener('input', renderDues);
-  ['setStoreName','setPhone','setAddress','setFooter','setCurrency','setReceiptSize',
-   'setCreditDays','setReminderDays','setReturnDays'].forEach(id=>{
-    const el = document.getElementById(id);
-    if(el){
-      el.addEventListener('input',  ()=>{ settingsDirty = true; });
-      el.addEventListener('change', ()=>{ settingsDirty = true; });
-    }
-  });
-  document.getElementById('fStock').addEventListener('input', updateReorderSuggestion);
-  document.getElementById('fReorder').addEventListener('input', updateReorderSuggestion);
+  /* Listeners are wired once per page load. init() runs again after every
+     sign-in (including signing back in after an expired session), and wiring
+     them twice would make every keystroke repaint twice. */
+  if(!init.wired){
+    init.wired = true;
+    document.querySelectorAll('.tab-btn').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
+    document.getElementById('billSearch').addEventListener('input', renderBillSearch);
+    document.getElementById('discountValue').addEventListener('input', renderCart);
+    document.getElementById('discountType').addEventListener('change', onDiscountTypeChange);
+    document.getElementById('taxPct').addEventListener('input', renderCart);
+    /* Anything that changes who the bill is for, or how much has been handed
+       over, repaints the previous-balance block underneath the totals. */
+    ['custName','custPhone','amtReceived'].forEach(id=>{
+      const el = document.getElementById(id);
+      if(el){ el.addEventListener('input', renderCart); el.addEventListener('change', renderCart); }
+    });
+    document.getElementById('payAmount')?.addEventListener('input', updatePayPreview);
+    document.getElementById('duesSearch')?.addEventListener('input', renderDues);
+    ['setStoreName','setPhone','setAddress','setFooter','setCurrency','setReceiptSize',
+     'setCreditDays','setReminderDays','setReturnDays'].forEach(id=>{
+      const el = document.getElementById(id);
+      if(el){
+        el.addEventListener('input',  ()=>{ settingsDirty = true; });
+        el.addEventListener('change', ()=>{ settingsDirty = true; });
+      }
+    });
+    document.getElementById('fStock').addEventListener('input', updateReorderSuggestion);
+    document.getElementById('fReorder').addEventListener('input', updateReorderSuggestion);
+  }
   updateReorderSuggestion();
   applyDiscountMode();
   loadSettingsForm();
@@ -91,7 +97,7 @@ const comboOnSelect = {
   custName: (val) => {
     const c = db.customers.find(x => (x.name||'').trim().toLowerCase() === val.trim().toLowerCase());
     const phone = document.getElementById('custPhone');
-    if(c && phone) phone.value = c.phone || '';   // switching customer never leaves a stale number
+    if(c && phone) setPhoneField('custPhone', c.phone || '');   // switching customer never leaves a stale number
   }
 };
 

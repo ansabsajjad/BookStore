@@ -36,7 +36,13 @@ function statCardHTML(s){
 function renderDashboard(){
   const cur = db.settings.currency;
   const books = db.books;
-  const sales = db.sales;
+  /* The range picker on "Sales Performance" decides which sales and returns
+     count towards Total Sales, Revenue, Profit and Top Sellers. Stock, money
+     owed, low stock and the fixed Today / This Month tiles ignore it. */
+  const B = rangeBounds('dash');
+  const sales = db.sales.filter(s => inBounds(B, s.date));
+  const returnsInRange = db.returns.filter(r => inBounds(B, r.date));
+  const rangeName = rangeLabel('dash');
 
   const totalTitles = books.length;
   const totalStockUnits = books.reduce((s,b)=>s+b.stock,0);
@@ -50,14 +56,16 @@ function renderDashboard(){
 
   let totalRevenue=0, totalDiscount=0, totalCOGS=0, todayRevenue=0, monthRevenue=0, todayCount=0, monthCount=0;
   const sellerCounts = {};
-  sales.forEach(s=>{
-    totalRevenue += s.total||0;
-    totalDiscount += s.discAmt||0;
+  db.sales.forEach(s=>{
     const d = new Date(s.date);
     const isToday = d.toDateString()===todayStr;
     const isMonth = d.getMonth()===thisMonth && d.getFullYear()===thisYear;
     if(isToday){ todayRevenue += s.total||0; todayCount++; }
     if(isMonth){ monthRevenue += s.total||0; monthCount++; }
+  });
+  sales.forEach(s=>{
+    totalRevenue += s.total||0;
+    totalDiscount += s.discAmt||0;
     (s.items||[]).forEach(it=>{
       totalCOGS += (it.cost||0)*it.qty;
       sellerCounts[it.title] = (sellerCounts[it.title]||0) + it.qty;
@@ -67,9 +75,9 @@ function renderDashboard(){
      Their cost has to come back out of cost-of-goods too — but only for the
      copies that went back on the shelf. A damaged copy is money genuinely
      lost, so its cost stays in and the profit figure shows the hit. */
-  const returnsTotal = round2(db.returns.reduce((t,r) => t + r.amount, 0));
+  const returnsTotal = round2(returnsInRange.reduce((t,r) => t + r.amount, 0));
   let returnedCost = 0, damagedCost = 0;
-  db.returns.forEach(r => {
+  returnsInRange.forEach(r => {
     const sale = db.sales.find(s => s.id === r.saleId);
     (r.items||[]).forEach(it => {
       const cost = (it.cost != null ? it.cost
@@ -95,9 +103,9 @@ function renderDashboard(){
   document.getElementById('statGridMain').innerHTML = mainStats.map(statCardHTML).join('');
 
   const salesStats = [
-    {label:'Total Sales', value: sales.length, icon:'receipt'},
-    {label:'Total Revenue', value: money(netRevenue), sub: returnsTotal ? 'after '+money(returnsTotal)+' returned' : '', cls:'good', icon:'trend'},
-    {label: isLoss?'Net Loss':'Gross Profit', value: money(Math.abs(grossProfit)), sub: damagedCost ? money(damagedCost)+' written off damaged' : '', cls: isLoss?'warn':'good', icon:'coins'},
+    {label:'Total Sales', value: sales.length, sub: rangeName, icon:'receipt'},
+    {label:'Total Revenue', value: money(netRevenue), sub: returnsTotal ? 'after '+money(returnsTotal)+' returned' : rangeName, cls:'good', icon:'trend'},
+    {label: isLoss?'Net Loss':'Gross Profit', value: money(Math.abs(grossProfit)), sub: damagedCost ? money(damagedCost)+' written off damaged' : rangeName, cls: isLoss?'warn':'good', icon:'coins'},
     {label:"Today's Revenue", value: money(todayRevenue), sub:`${todayCount} sale${todayCount===1?'':'s'}`, icon:'sun', cls:'cyan'},
     {label:"This Month's Revenue", value: money(monthRevenue), sub:`${monthCount} sale${monthCount===1?'':'s'}`, icon:'calendar'},
     {label:'Money Owed to You', value: money(R.totalOutstanding), sub: R.overdue ? money(R.overdue)+' overdue' : 'nothing overdue', cls: R.overdue?'warn':'good', icon:'wallet'},
@@ -115,7 +123,13 @@ function renderDashboard(){
   const topSellers = Object.entries(sellerCounts).sort((a,b)=>b[1]-a[1]).slice(0,10);
   const topBody = document.getElementById('topSellersBody');
   topBody.innerHTML = topSellers.map(([title,qty])=>`<tr><td>${escapeHtml(title)}</td><td>${qty}</td></tr>`).join('');
-  document.getElementById('topSellersEmpty').style.display = topSellers.length? 'none':'block';
+  const topEmpty = document.getElementById('topSellersEmpty');
+  topEmpty.style.display = topSellers.length? 'none':'block';
+  topEmpty.textContent = db.sales.length ? 'No sales in this range.' : 'No sales yet.';
+  const capTop = document.getElementById('topSellersCaption');
+  if(capTop) capTop.textContent = '· ' + rangeName;
+  const capDash = document.getElementById('dashRangeCaption');
+  if(capDash) capDash.textContent = '· ' + rangeName;
 
   const dueBanner = document.getElementById('duesDashBanner');
   if(dueBanner){
