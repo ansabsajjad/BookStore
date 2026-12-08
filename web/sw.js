@@ -47,6 +47,15 @@ const SHELL = [
   './icons/icon-512.png'
 ];
 
+/* A copy that came through a redirect (a host that sends /index.html on to /,
+   say) is marked "redirected", and the browser refuses to open a page from
+   such a copy (ERR_FAILED). Rebuild it as a plain answer before it is stored
+   or served. */
+function unredirected(res){
+  if(!res || !res.redirected) return res;
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE).then(c => Promise.all(SHELL.map(url =>
@@ -55,7 +64,7 @@ self.addEventListener('install', event => {
          missing file (a font, say) must not stop the whole app working
          offline — a missing font just means the fallback font. */
       fetch(new Request(url, { cache: 'reload' }))
-        .then(res => { if(res.ok) return c.put(url, res); throw new Error(res.status + ' ' + url); })
+        .then(res => { if(res.ok) return c.put(url, unredirected(res)); throw new Error(res.status + ' ' + url); })
         .catch(err => console.warn('sw: could not cache', url, err))
     )))
   );
@@ -89,8 +98,8 @@ self.addEventListener('fetch', event => {
      first visit) is the network asked. */
   if(req.mode === 'navigate'){
     event.respondWith(
-      caches.open(CACHE).then(c => c.match('./index.html').then(hit => hit || fetch(req).then(res => {
-        if(res.ok) c.put('./index.html', res.clone());
+      caches.open(CACHE).then(c => c.match('./index.html').then(hit => hit ? unredirected(hit) : fetch(req).then(res => {
+        if(res.ok) c.put('./index.html', unredirected(res.clone()));
         return res;
       })))
     );
@@ -101,8 +110,8 @@ self.addEventListener('fetch', event => {
      the list. Only successful answers are ever stored — a 404 or 500 page is
      never kept and served back later. */
   event.respondWith(
-    caches.open(CACHE).then(c => c.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
-      if(res && res.ok && res.type === 'basic') c.put(req, res.clone());
+    caches.open(CACHE).then(c => c.match(req, { ignoreSearch: true }).then(hit => hit ? unredirected(hit) : fetch(req).then(res => {
+      if(res && res.ok && res.type === 'basic') c.put(req, unredirected(res.clone()));
       return res;
     })))
   );
