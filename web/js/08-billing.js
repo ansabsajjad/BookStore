@@ -8,14 +8,20 @@
 */
 
 /* ---------- Billing ---------- */
+const normCode = v => String(v == null ? '' : v).replace(/[\s-]/g, '').toLowerCase();
+function billMatches(q){
+  q = String(q || '').toLowerCase().trim();
+  if(!q) return [];
+  return db.books.filter(b=>
+    String(b.title).toLowerCase().includes(q) || String(b.author||'').toLowerCase().includes(q) || String(b.isbn||'').toLowerCase().includes(q)
+  );
+}
 function renderBillSearch(){
   const q = document.getElementById('billSearch').value.toLowerCase().trim();
   const box = document.getElementById('billSearchResults');
   box.innerHTML='';
   if(!q){ return; }
-  const matches = db.books.filter(b=>
-    b.title.toLowerCase().includes(q) || (b.author||'').toLowerCase().includes(q) || (b.isbn||'').toLowerCase().includes(q)
-  ).slice(0,8);
+  const matches = billMatches(q).slice(0,8);
   if(matches.length===0){
     box.innerHTML = '<p class="muted">No matching books found.</p>';
     return;
@@ -26,10 +32,43 @@ function renderBillSearch(){
     div.innerHTML = `
       <span class="name">${escapeHtml(b.title)} <span class="muted">by ${escapeHtml(b.author||'Unknown')} — Stock: ${b.stock}</span></span>
       <span>${money(b.price)}</span>
-      <button class="small btn" onclick="addToCart('${attrStr(b.id)}')" ${b.stock<=0?'disabled':''}>${b.stock<=0?'Out of stock':'Add'}</button>
+      <button class="small btn" onclick="addToCart('${attrStr(b.id)}'); focusBillSearch();" ${b.stock<=0?'disabled':''} aria-label="Add ${escapeHtml(b.title)}">${b.stock<=0?'Out of stock':'Add'}</button>
     `;
     box.appendChild(div);
   });
+}
+
+function focusBillSearch(){ const el = document.getElementById('billSearch'); if(el) try{ el.focus(); }catch(e){} }
+
+/* Enter in the search box — which is what a barcode scanner sends after the
+   code. An exact ISBN / code match wins; otherwise, if exactly one book
+   matches what was typed, that one is added. The box is then emptied and
+   keeps the focus, ready for the next scan. */
+function addFromSearch(){
+  const input = document.getElementById('billSearch');
+  const q = input.value.trim();
+  if(!q) return;
+  const code = normCode(q);
+  let hits = code ? db.books.filter(b => b.isbn && normCode(b.isbn) === code) : [];
+  if(!hits.length) hits = billMatches(q);
+  if(hits.length === 1){
+    const b = hits[0];
+    if(b.stock <= 0){ toast(b.title + ' is out of stock'); input.select(); return; }
+    const before = (cart.find(c => c.bookId === b.id) || {}).qty || 0;
+    addToCart(b.id);
+    const after = (cart.find(c => c.bookId === b.id) || {}).qty || 0;
+    if(after > before){
+      input.value = '';
+      renderBillSearch();
+      refreshClears();
+    }
+    focusBillSearch();
+  } else if(hits.length > 1){
+    toast(hits.length + ' books match “' + q + '” — click Add on the one you want');
+  } else {
+    toast('No book found for “' + q + '”');
+    input.select();
+  }
 }
 
 function addToCart(bookId){
@@ -47,11 +86,18 @@ function addToCart(bookId){
 
 function updateQty(bookId, qty){
   const b = db.books.find(x=>x.id===bookId);
+  const c = cart.find(c=>c.bookId===bookId);
+  if(!c) return;
+  if(!b || b.stock <= 0){
+    cart = cart.filter(x => x.bookId !== bookId);
+    toast(c.title + ' is out of stock — removed from the bill');
+    renderCart();
+    return;
+  }
   qty = parseInt(qty)||1;
   if(qty<1) qty=1;
-  if(b && qty>b.stock){ qty=b.stock; toast('Max stock reached'); }
-  const c = cart.find(c=>c.bookId===bookId);
-  if(c) c.qty=qty;
+  if(qty>b.stock){ qty=b.stock; toast('Only ' + b.stock + ' in stock'); }
+  c.qty=qty;
   renderCart();
 }
 
@@ -86,20 +132,15 @@ function renderCart(){
       div.className='cart-line';
       div.innerHTML = `
         <span class="name">${escapeHtml(c.title)}</span>
-        <input type="number" min="1" value="${c.qty}" onchange="updateQty('${attrStr(c.bookId)}', this.value)">
+        <input type="number" min="1" value="${c.qty}" onchange="updateQty('${attrStr(c.bookId)}', this.value)" aria-label="Quantity of ${escapeHtml(c.title)}">
         <span>${money(c.price*c.qty)}</span>
-        <button class="small btn danger" onclick="removeFromCart('${attrStr(c.bookId)}')">✕</button>
+        <button class="small btn danger" onclick="removeFromCart('${attrStr(c.bookId)}')" aria-label="Remove ${escapeHtml(c.title)} from the bill" title="Remove">✕</button>
       `;
       box.appendChild(div);
     });
   }
-  const subtotal = cart.reduce((s,c)=>s+c.price*c.qty,0);
-  const disc = getDiscount(subtotal);
-  const discAmt = disc.amt;
-  const taxPct = parseFloat(document.getElementById('taxPct').value)||0;
-  const taxAmt = (subtotal-discAmt)*taxPct/100;
-  const total = subtotal-discAmt+taxAmt;
-  const cur = db.settings.currency;
+  const bill = computeBill();
+  const { subtotal, disc, discAmt, taxAmt, total } = bill;
   const hint = document.getElementById('discountHint');
   if(disc.input>0 && disc.type==='fixed' && disc.input>subtotal){
     hint.innerHTML = 'Capped at bill subtotal (' + money(subtotal) + ')';
@@ -116,7 +157,47 @@ function renderCart(){
   document.getElementById('sumDiscount').textContent = '-' + money(discAmt);
   document.getElementById('sumTax').textContent = '+' + money(taxAmt);
   document.getElementById('sumTotal').textContent = money(total);
+  const taxEl = document.getElementById('taxPct');
+  if(taxEl) taxEl.classList.toggle('is-invalid', bill.taxInvalid);
   renderBillCredit(total);
+}
+
+/* The one place a bill's figures are worked out — the screen, "Received in
+   full" and the saved sale all use it, so they can never disagree. Each part
+   is rounded to the paisa BEFORE it is added up, which is how it is printed:
+   the receipt lines then always add up exactly to the total. */
+function computeBill(){
+  const subtotal = round2(cart.reduce((s,c)=>s + c.price*c.qty, 0));
+  const disc = getDiscount(subtotal);
+  const discAmt = round2(disc.amt);
+  const rawTax = parseFloat(document.getElementById('taxPct').value);
+  const taxInvalid = isFinite(rawTax) && (rawTax < 0 || rawTax > 100);
+  const taxPct = isFinite(rawTax) ? Math.min(100, Math.max(0, rawTax)) : 0;
+  const taxAmt = round2((subtotal - discAmt) * taxPct / 100);
+  const total = round2(subtotal - discAmt + taxAmt);
+  return { subtotal, disc, discAmt, taxPct, taxAmt, total, taxInvalid };
+}
+
+/* How the money at the counter works out, given what was handed over.
+     prev        what he already owed (+) or has as credit (−)
+     payable     this bill plus that, never below zero
+     received    what was handed over (blank = exactly the payable amount)
+     applied     the part kept by the shop (recorded as a payment)
+     change      cash to give back across the counter
+     remaining   still owed after this (goes on his account)
+     creditUsed  store credit that paid for (part of) this bill            */
+function tillMoney(total){
+  const cust = billingCustomer();
+  const prev = (cust && creditSchemaOk) ? customerBalance(cust.id) : 0;
+  const payableRaw = round2(total + prev);
+  const payable = Math.max(0, payableRaw);
+  const received = isBlank('amtReceived') ? payable : round2(numVal('amtReceived', 0));
+  const applied = round2(Math.min(Math.max(0, received), payable));
+  const change = round2(Math.max(0, received - payable));
+  const remaining = round2(Math.max(0, payable - Math.max(0, received)));
+  const creditUsed = prev < 0 ? round2(Math.min(-prev, total)) : 0;
+  const creditLeft = prev < 0 ? round2(Math.max(0, -prev - total)) : 0;
+  return { cust, prev, payable, received, applied, change, remaining, creditUsed, creditLeft };
 }
 
 /* ---------- the credit half of the billing screen ---------- */
@@ -140,64 +221,75 @@ function billingCustomer(){
 }
 
 function fillReceivedFull(){
-  const total = cart.reduce((s,c) => s + c.price*c.qty, 0);
-  const disc = getDiscount(total);
-  const taxPct = parseFloat(document.getElementById('taxPct').value) || 0;
-  const bill = round2(total - disc.amt + (total - disc.amt)*taxPct/100);
+  const { total } = computeBill();
   const cust = billingCustomer();
-  const prev = cust ? customerBalance(cust.id) : 0;
-  setNum('amtReceived', Math.max(0, round2(bill + prev)));
+  const prev = (cust && creditSchemaOk) ? customerBalance(cust.id) : 0;
+  setNum('amtReceived', Math.max(0, round2(total + prev)));
   renderCart();
 }
 
 function renderBillCredit(total){
   const box = document.getElementById('creditLines');
   if(!box) return;
-  if(!creditSchemaOk){
-    /* The database has not had the credit migration run. Rather than quietly
-       accept a part payment that could never be stored, say so plainly. */
-    box.innerHTML = '<div class="prev-due">Credit sales are switched off until supabase-credit-migration.sql has been run.</div>';
-    const r = document.getElementById('amtReceived'); if(r){ r.value = ''; r.disabled = true; }
-    const d = document.getElementById('dueDate');     if(d){ d.value = ''; d.disabled = true; }
-    const b = document.getElementById('payAllBtn');   if(b){ b.disabled = true; }
-    return;
-  }
-  ['amtReceived','dueDate','payAllBtn'].forEach(id=>{ const e = document.getElementById(id); if(e) e.disabled = false; });
-  const cust = billingCustomer();
-  const prev = cust ? customerBalance(cust.id) : 0;   // + owes you, − you owe him
-  const payable = round2(total + prev);
-  const received = isBlank('amtReceived') ? Math.max(0, payable) : round2(numVal('amtReceived', 0));
-  const remaining = round2(payable - received);
-
+  const changeBox = document.getElementById('changeDue');
   const dueEl = document.getElementById('dueDate');
   const hint = document.getElementById('dueHint');
-  /* The due date only matters when something is left unpaid, and it is filled
-     in for you from the customer's term (or the store default) unless you have
-     typed one yourself. */
-  if(dueEl){
-    dueEl.disabled = remaining <= 0.005;
-    if(remaining > 0.005 && !dueEl.value) dueEl.value = defaultDueDate(cust);
-    hint.textContent = remaining > 0.005
+  const payAll = document.getElementById('payAllBtn');
+  const recEl = document.getElementById('amtReceived');
+  if(recEl) recEl.disabled = false;
+  if(payAll) payAll.disabled = false;
+
+  const m = tillMoney(total);
+  const cust = m.cust;
+
+  if(!creditSchemaOk){
+    /* The database has not had the credit migration run: a bill must be paid
+       in full. Amount Received still works, so the change can be shown. */
+    if(dueEl){ dueEl.value = ''; dueEl.disabled = true; }
+    if(hint) hint.textContent = 'Credit sales are off until supabase-credit-migration.sql has been run.';
+  } else if(dueEl){
+    /* The due date only matters when something is left unpaid, and it is filled
+       in for you from the customer's term (or the store default) unless you have
+       typed one yourself. */
+    dueEl.disabled = m.remaining <= 0.005;
+    if(m.remaining > 0.005 && !dueEl.value) dueEl.value = defaultDueDate(cust);
+    hint.textContent = m.remaining > 0.005
       ? creditDaysFor(cust) + ' days from today' + (cust && cust.creditDays != null ? ' (' + cust.name + '’s own term)' : ' (store default)')
       : 'Nothing left owing on this bill.';
   }
 
   const lines = [];
-  if(prev > 0.005)  lines.push('<div class="prev-due">Previous balance: <span>' + money(prev) + '</span></div>');
-  if(prev < -0.005) lines.push('<div class="prev-credit">Credit on account: <span>-' + money(-prev) + '</span></div>');
-  if(Math.abs(prev) > 0.005) lines.push('<div class="grand">Total payable: <span>' + money(Math.max(0, payable)) + '</span></div>');
-  if(!isBlank('amtReceived')) lines.push('<div>Received: <span>' + money(received) + '</span></div>');
-  if(remaining > 0.005) lines.push('<div class="prev-due">Remaining: <span>' + money(remaining) + '</span></div>');
-  else if(remaining < -0.005) lines.push('<div class="prev-credit">Change / credit: <span>' + money(-remaining) + '</span></div>');
+  if(m.prev > 0.005)  lines.push('<div class="prev-due">Previous balance: <span>' + money(m.prev) + '</span></div>');
+  if(m.prev < -0.005){
+    lines.push('<div class="prev-credit">Store credit used: <span>-' + money(m.creditUsed) + '</span></div>');
+    if(m.creditLeft > 0.005) lines.push('<div class="prev-credit">Credit left on account: <span>' + money(m.creditLeft) + '</span></div>');
+  }
+  if(Math.abs(m.prev) > 0.005) lines.push('<div class="grand">Total payable: <span>' + money(m.payable) + '</span></div>');
+  if(!isBlank('amtReceived')) lines.push('<div>Received: <span>' + money(m.received) + '</span></div>');
+  if(m.remaining > 0.005) lines.push('<div class="prev-due">Remaining (on account): <span>' + money(m.remaining) + '</span></div>');
   box.innerHTML = lines.join('');
+
+  /* Cash to hand back — big and impossible to miss. */
+  if(changeBox){
+    if(m.change > 0.005 && cart.length){
+      changeBox.innerHTML = '<span class="change-label">Return to customer</span><span class="change-amt">' + money(m.change) + '</span>'
+        + '<span class="change-sub">Received ' + money(m.received) + ' for a bill of ' + money(m.payable) + '</span>';
+      changeBox.hidden = false;
+    } else {
+      changeBox.innerHTML = '';
+      changeBox.hidden = true;
+    }
+  }
 
   const rh = document.getElementById('receivedHint');
   if(rh){
-    rh.textContent = !cust && remaining > 0.005
-      ? 'Enter a customer name — an unpaid bill has to belong to somebody.'
-      : prev > 0.005
-        ? 'Includes ' + money(prev) + ' of earlier dues. Leave blank to take the lot.'
-        : 'Leave blank if he is paying the bill in full.';
+    rh.textContent = !creditSchemaOk
+      ? 'Enter the cash handed over to see the change. Bills must be paid in full.'
+      : !cust && m.remaining > 0.005
+        ? 'Enter a customer name — an unpaid bill has to belong to somebody.'
+        : m.prev > 0.005
+          ? 'Includes ' + moneyText(m.prev) + ' of earlier dues. Leave blank to take the lot.'
+          : 'Leave blank if he is paying the bill in full, or enter the note handed over to see the change.';
   }
   refreshClears();
 }
@@ -221,20 +313,16 @@ async function completeSale(){
 
 async function ringUpSale(){
   if(cart.length===0){ toast('Add items to the bill first'); return; }
-  // validate stock
+  // validate stock and quantities
   for(const c of cart){
     const b = db.books.find(x=>x.id===c.bookId);
-    if(!b || c.qty>b.stock){ toast('Stock issue with '+c.title); return; }
+    if(!b){ toast(c.title + ' is no longer in the inventory — remove it from the bill'); return; }
+    if(!(c.qty >= 1)){ toast('Quantity for ' + c.title + ' must be at least 1'); return; }
+    if(c.qty > b.stock){ toast('Only ' + b.stock + ' of ' + c.title + ' in stock'); return; }
   }
-  const subtotal = cart.reduce((s,c)=>s+c.price*c.qty,0);
-  const disc = getDiscount(subtotal);
-  const discPct = disc.pct;
-  const discAmt = disc.amt;
-  const discType = disc.type;
-  const discInput = disc.input;
-  const taxPct = parseFloat(document.getElementById('taxPct').value)||0;
-  const taxAmt = (subtotal-discAmt)*taxPct/100;
-  const total = subtotal-discAmt+taxAmt;
+  const bill = computeBill();
+  if(bill.taxInvalid){ toast('Tax must be between 0 and 100%'); document.getElementById('taxPct').focus(); return; }
+  const { subtotal, disc, discAmt, taxPct, taxAmt, total } = bill;
 
   const custNameInput = document.getElementById('custName').value.trim();
   const custPhoneInput = phoneFromField('custPhone');
@@ -246,35 +334,41 @@ async function ringUpSale(){
     if(phoneErr){ toast(phoneErr); document.getElementById('custPhone').focus(); return; }
   }
 
-  /* ---- credit side of the bill ---- */
-  const existingCust = billingCustomer();
-  const prevBalance  = existingCust ? customerBalance(existingCust.id) : 0;
-  const payable      = round2(total + prevBalance);
-  const received     = isBlank('amtReceived') ? Math.max(0, payable) : round2(numVal('amtReceived', 0));
-  const remaining    = round2(payable - received);
-
-  if(remaining > 0.005 && !custNameInput){
+  /* ---- money at the counter ---- */
+  const m = tillMoney(total);
+  const existingCust = m.cust;
+  if(!isBlank('amtReceived') && m.received < 0){ toast('Amount received cannot be negative'); return; }
+  if(m.remaining > 0.005 && !creditSchemaOk){
+    toast('This bill must be paid in full — credit sales are off until supabase-credit-migration.sql has been run');
+    return;
+  }
+  if(m.remaining > 0.005 && !custNameInput){
     toast('Enter a customer name — an unpaid bill has to belong to somebody');
     document.getElementById('custName').focus();
     return;
   }
-  if(received < 0){ toast('Amount received cannot be negative'); return; }
 
+  const ops = [];
   let customerId = null;
   if(custNameInput){
     let existing = custPhoneInput ? db.customers.find(c=>samePhone(c.phone, custPhoneInput))
-                                   : db.customers.find(c=>c.name.toLowerCase()===custNameInput.toLowerCase());
+                                   : db.customers.find(c=>String(c.name).toLowerCase()===custNameInput.toLowerCase());
     if(existing){
       customerId = existing.id;
     } else {
       const created = { id: uid(), name: custNameInput, phone: custPhoneInput, email:'' };
       db.customers.push(created);
       customerId = created.id;
-      await mutate('customers','upsert', customerRow(created));
+      ops.push({ table:'customers', type:'upsert', row: customerRow(created) });
     }
   }
 
   const now = new Date();   // one moment for both, so the number matches the printed date
+  /* The bill goes onto the customer's account (and so gets a due date)
+     whenever it was not simply paid off in cash at the till: something is
+     left owing, or the money handed over went to older dues first, or store
+     credit paid for some of it. */
+  const onAccount = !!(creditSchemaOk && customerId && (m.remaining > 0.005 || m.received < total - 0.005));
   const sale = {
     id: uid(),
     receiptNo: nextReceiptNo(now),
@@ -283,40 +377,38 @@ async function ringUpSale(){
     phone: custPhoneInput,
     customerId,
     items: cart.map(c=>({bookId:c.bookId, code:c.code||'', title:c.title, price:c.price, cost:c.cost||0, qty:c.qty})),
-    subtotal, discType, discInput, discPct, discAmt,
+    subtotal, discType: disc.type, discInput: disc.input, discPct: disc.pct, discAmt,
     taxPct, taxAmt, total,
     payment: document.getElementById('paymentMethod').value,
-    /* A due date is stamped whenever the bill itself was not settled in cash at
-       the till. That is also what pulls the sale into the receivables ledger. */
-    dueDate: (creditSchemaOk && customerId && received < round2(total) - 0.005)
-               ? (document.getElementById('dueDate').value || defaultDueDate(existingCust))
-               : null
+    dueDate: onAccount ? (document.getElementById('dueDate').value || defaultDueDate(existingCust)) : null
   };
+  ops.push({ table:'sales', type:'upsert', row: saleRowFor(sale) });
 
-  db.sales.unshift(sale);
-  await mutate('sales','upsert', saleRowFor(sale));
-
-  /* Money actually taken. Anything over what was payable is change handed
+  /* Money actually kept. Anything over what was payable is change handed
      back across the counter, so it is not recorded as a payment. */
-  const applied = round2(Math.min(received, Math.max(0, payable)));
-  if(creditSchemaOk && customerId && applied > 0.005){
-    const pay = {
-      id: uid(), customerId, saleId: sale.id, amount: applied, date: sale.date,
+  let pay = null;
+  if(creditSchemaOk && customerId && m.applied > 0.005){
+    pay = {
+      id: uid(), customerId, saleId: sale.id, amount: m.applied, date: sale.date,
       method: sale.payment,
       note: 'Received with bill #' + sale.receiptNo
     };
-    db.payments.unshift(pay);
-    await mutate('payments','upsert', paymentRow(pay));
+    ops.push({ table:'payments', type:'upsert', row: paymentRow(pay) });
   }
 
-  // stock comes off the local copy, then goes into the outbox with everything else
+  // stock comes off by the number sold — never by sending a new total
   for(const c of cart){
     const b = db.books.find(x=>x.id===c.bookId);
-    if(b){
-      b.stock = Math.max(0, b.stock - c.qty);
-      await mutate('books','upsert', bookRow(b));
-    }
+    if(b){ b.stock = Math.max(0, b.stock - c.qty); ops.push(stockOp(b.id, -c.qty, 'sale')); }
   }
+  db.sales.unshift(sale);
+  if(pay) db.payments.unshift(pay);
+
+  /* The bill, its payment and its stock moves are saved in ONE local step.
+     If that fails, mutateMany() has already put everything back and said so;
+     no receipt is printed for a sale that was not recorded. */
+  try{ await mutateMany(ops); }
+  catch(e){ return; }
 
   const nowLow = cart
     .map(c=>db.books.find(x=>x.id===c.bookId))
@@ -328,12 +420,15 @@ async function ringUpSale(){
   renderSales();
   renderCustomers();
   renderDues();
-  if(remaining > 0.005){
+  if(m.remaining > 0.005){
     const due = sale.dueDate || document.getElementById('dueDate').value;
-    setTimeout(()=>toast(money(remaining) + ' left on account' + (due ? ' — due ' + fmtDate(due) : '')), 900);
+    setTimeout(()=>toast(moneyText(m.remaining) + ' left on account' + (due ? ' — due ' + fmtDate(due) : '')), 900);
   }
-  showReceipt(sale);
+  /* The change is shown on the receipt printed now (it is not stored with
+     the bill, so a reprint later does not repeat it). */
+  showReceipt(sale, (!isBlank('amtReceived') && m.received > 0) ? { received: m.received, change: m.change } : null);
   clearCart();
+  focusBillSearch();
 }
 
 /* Receipt numbers are minted here, not by the database, so a sale rung up with
@@ -399,10 +494,8 @@ function receiptMetaDate(d){
 }
 
 /* A4 / regular printer — full-page document layout */
-function buildReceiptA4HTML(sale){
-  const cur = db.settings.currency;
+function buildReceiptA4HTML(sale, cash){
   const s = db.settings;
-  const money = n => cur + fmtAmount(n);
 
   // "ISBN / Code" for the line: stored on the sale line, else looked up from the book
   // by id, else (older sales that saved neither) matched back by title.
@@ -438,14 +531,16 @@ function buildReceiptA4HTML(sale){
     cr && !isZero(cr.earlier) ? sumRow(cr.earlier > 0 ? 'Other unpaid bills' : 'Credit on account',
                                        (cr.earlier > 0 ? '' : '-') + money(Math.abs(cr.earlier))) : '',
     cr && !isZero(cr.earlier) ? sumRow(cr.accountTotal >= 0 ? 'TOTAL DUE' : 'CREDIT IN HAND',
-                                       money(Math.abs(cr.accountTotal)), 'grand') : ''
+                                       money(Math.abs(cr.accountTotal)), 'grand') : '',
+    cash ? sumRow('Cash received', money(cash.received)) : '',
+    cash && cash.change > 0.005 ? sumRow('Change returned', money(cash.change), 'grand') : ''
   ].join('');
 
   return `
   <div class="a4-doc">
     <div class="a4-head">
       <div class="a4-from">
-        ${s.logo?`<img class="a4-logo" src="${s.logo}">`:''}
+        ${s.logo?`<img class="a4-logo" src="${escapeHtml(cleanLogo(s.logo))}" alt="">`:''}
         <div class="a4-company">${escapeHtml(s.storeName)}</div>
         ${s.address?`<div class="a4-sub">${escapeHtml(s.address)}</div>`:''}
         ${s.phone?`<div class="a4-sub">Ph: ${escapeHtml(s.phone)}</div>`:''}
@@ -482,8 +577,7 @@ function buildReceiptA4HTML(sale){
   </div>`;
 }
 
-function buildReceiptHTML(sale){
-  const cur = db.settings.currency;
+function buildReceiptHTML(sale, cash){
   const s = db.settings;
   const dateStr = new Date(sale.date).toLocaleString();
   let itemsHtml = sale.items.map(it=>`
@@ -491,13 +585,13 @@ function buildReceiptHTML(sale){
   `).join('');
   return `
     <div class="r-center">
-      ${s.logo?`<img src="${s.logo}" style="max-width:120px; max-height:70px; display:block; margin:0 auto 8px;">`:''}
+      ${s.logo?`<img src="${escapeHtml(cleanLogo(s.logo))}" alt="" style="max-width:120px; max-height:70px; display:block; margin:0 auto 8px;">`:''}
       <strong>${escapeHtml(s.storeName)}</strong><br>
       ${s.address?escapeHtml(s.address)+'<br>':''}
       ${s.phone?'Ph: '+escapeHtml(s.phone)+'<br>':''}
     </div>
     <div class="r-line"></div>
-    <div class="r-row"><span>Receipt #</span><span>${sale.receiptNo}</span></div>
+    <div class="r-row"><span>Receipt #</span><span>${escapeHtml(String(sale.receiptNo))}</span></div>
     <div class="r-row"><span>Date</span><span>${dateStr}</span></div>
     <div class="r-row"><span>Customer</span><span>${escapeHtml(sale.customer)}</span></div>
     ${sale.phone?`<div class="r-row"><span>Phone</span><span>${escapeHtml(sale.phone)}</span></div>`:''}
@@ -519,22 +613,26 @@ function buildReceiptHTML(sale){
         <div class="r-row" style="font-weight:bold;"><span>${cr.accountTotal>=0?'TOTAL DUE':'CREDIT IN HAND'}</span><span>${money(Math.abs(cr.accountTotal))}</span></div>`:''}
         ${sale.dueDate?`<div class="r-row"><span>Due by</span><span>${fmtDate(sale.dueDate)}</span></div>`:''}`;
     })()}
+    ${cash ? `<div class="r-line"></div>
+      <div class="r-row"><span>Cash received</span><span>${money(cash.received)}</span></div>
+      ${cash.change > 0.005 ? `<div class="r-row" style="font-weight:bold;"><span>Change returned</span><span>${money(cash.change)}</span></div>` : ''}` : ''}
     <div class="r-line"></div>
     <div class="r-center">${escapeHtml(s.footer).replace(/\n/g,'<br>')}</div>
   `;
 }
 
-let activeSale = null;
+let activeSale = null, activeCash = null;
 function paintReceipt(){
   const paper = document.getElementById('receipt-paper');
   const isA4 = currentReceiptSize==='a4';
-  paper.innerHTML = isA4 ? buildReceiptA4HTML(activeSale) : buildReceiptHTML(activeSale);
+  paper.innerHTML = isA4 ? buildReceiptA4HTML(activeSale, activeCash) : buildReceiptHTML(activeSale, activeCash);
   paper.className = isA4 ? 'a4-preview' : '';
   const ps = document.getElementById('pageSizeStyle');
   if(ps) ps.textContent = isA4 ? '@page{size:A4; margin:14mm;}' : '@page{size:80mm auto; margin:3mm;}';
 }
-function showReceipt(sale){
+function showReceipt(sale, cash){
   activeSale = sale;
+  activeCash = cash || null;
   currentReceiptSize = db.settings.receiptSize;
   paintReceipt();
   document.getElementById('receipt-modal').classList.add('show');
@@ -546,10 +644,20 @@ function toggleReceiptSize(){
 }
 function closeReceipt(){
   document.getElementById('receipt-modal').classList.remove('show');
-  activeSale=null;
+  activeSale=null; activeCash=null;
 }
 function reprintSale(receiptNo){
   const sale = db.sales.find(s=>String(s.receiptNo)===String(receiptNo));
   if(sale) showReceipt(sale); else toast('Receipt #'+receiptNo+' not found');
+}
+
+/* F9 completes the sale from anywhere on the billing screen (unless a dialog
+   is open). */
+function billingShortcut(e){
+  if(e.key !== 'F9') return;
+  if(activeTab !== 'billing') return;
+  if(document.querySelector('#receipt-modal.show, #confirm-modal.show, #pay-modal.show, #return-modal.show, #cust-modal.show, #wipe-modal.show')) return;
+  e.preventDefault();
+  completeSale();
 }
 

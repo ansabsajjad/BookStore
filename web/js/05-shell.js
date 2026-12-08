@@ -17,6 +17,18 @@ function init(){
     init.wired = true;
     document.querySelectorAll('.tab-btn').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
     document.getElementById('billSearch').addEventListener('input', renderBillSearch);
+    /* A barcode scanner types the code and presses Enter. */
+    document.getElementById('billSearch').addEventListener('keydown', e=>{
+      if(e.key === 'Enter'){ e.preventDefault(); addFromSearch(); }
+    });
+    /* Long lists wait for a pause in typing, and start again from the top. */
+    const searchBox = (id, view) => document.getElementById(id)?.addEventListener('input', ()=>
+      debounce(id, ()=>{ resetPage(view); renderViewNow(view); }));
+    searchBox('invSearch', 'inventory');
+    searchBox('custSearch', 'customers');
+    searchBox('salesSearch', 'sales');
+    searchBox('duesSearch', 'dues');
+    document.getElementById('invCategoryFilter')?.addEventListener('change', ()=>{ resetPage('inventory'); renderViewNow('inventory'); });
     document.getElementById('discountValue').addEventListener('input', renderCart);
     document.getElementById('discountType').addEventListener('change', onDiscountTypeChange);
     document.getElementById('taxPct').addEventListener('input', renderCart);
@@ -27,7 +39,6 @@ function init(){
       if(el){ el.addEventListener('input', renderCart); el.addEventListener('change', renderCart); }
     });
     document.getElementById('payAmount')?.addEventListener('input', updatePayPreview);
-    document.getElementById('duesSearch')?.addEventListener('input', renderDues);
     ['setStoreName','setPhone','setAddress','setFooter','setCurrency','setReceiptSize',
      'setCreditDays','setReminderDays','setReturnDays'].forEach(id=>{
       const el = document.getElementById(id);
@@ -53,7 +64,40 @@ function init(){
   populateBillingBookList();
 }
 
+/* ---------- Views that only draw while they are on screen ----------
+   Every change used to redraw the dashboard, the whole inventory, the whole
+   sales history, the customers and the dues — five times over for a single
+   sale. Now a screen that is not showing is only marked "out of date" and is
+   drawn once, when it is opened; a screen that IS showing is redrawn once at
+   the end of the current step, however many times it was asked. */
+let activeTab = 'dashboard';
+const VIEWS = {};
+const dirtyViews = new Set(), queuedViews = new Set();
+let viewFlushPending = false;
+function registerView(name, tab, fn){ VIEWS[name] = { tab, fn }; dirtyViews.add(name); }
+function requestView(name){
+  const v = VIEWS[name];
+  if(!v) return;
+  if(activeTab !== v.tab){ dirtyViews.add(name); return; }
+  queuedViews.add(name);
+  if(!viewFlushPending){ viewFlushPending = true; Promise.resolve().then(flushViews); }
+}
+function flushViews(){
+  viewFlushPending = false;
+  const list = [...queuedViews];
+  queuedViews.clear();
+  list.forEach(renderViewNow);
+}
+function renderViewNow(name){
+  const v = VIEWS[name];
+  if(!v) return;
+  dirtyViews.delete(name); queuedViews.delete(name);
+  try{ v.fn(); }catch(e){ console.error('could not draw ' + name, e); }
+}
+
 function switchTab(tab){
+  activeTab = tab;
+  [...dirtyViews].forEach(n => { if(VIEWS[n] && VIEWS[n].tab === tab) renderViewNow(n); });
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
   document.querySelectorAll('.tab-pane').forEach(p=>p.style.display='none');
   document.getElementById('tab-'+tab).style.display='block';
@@ -64,11 +108,39 @@ function switchTab(tab){
   window.scrollTo(0, 0);
 }
 
-function toast(msg){
+/* ---------- Messages ----------
+   Shown long enough to read (about 55ms a character, 2.6s to 8s) and never
+   cut short by the next one: a message that arrives while another has only
+   just appeared waits its turn — except an error (opts.now), which is shown
+   at once. Click a message to dismiss it. */
+let toastTimer = null, toastShownAt = 0;
+const toastQueue = [];
+function toast(msg, opts){
+  opts = opts || {};
   const t = document.getElementById('toast');
+  if(!t) return;
+  if(t.classList.contains('show') && Date.now() - toastShownAt < 1500 && !opts.now){
+    if(toastQueue.length < 3 && !toastQueue.some(q => q.msg === msg) && t.textContent !== msg) toastQueue.push({ msg, opts });
+    return;
+  }
+  showToastNow(msg, opts);
+}
+function showToastNow(msg, opts){
+  const t = document.getElementById('toast');
+  if(!t) return;
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'), 1800);
+  toastShownAt = Date.now();
+  clearTimeout(toastTimer);
+  const ms = (opts && opts.ms) || Math.min(8000, Math.max(2600, String(msg).length * 55));
+  toastTimer = setTimeout(hideToast, ms);
+}
+function hideToast(){
+  const t = document.getElementById('toast');
+  clearTimeout(toastTimer);
+  if(t) t.classList.remove('show');
+  const next = toastQueue.shift();
+  if(next) setTimeout(() => showToastNow(next.msg, next.opts), 250);
 }
 
 function applyStoreHeader(){
@@ -83,6 +155,7 @@ function applyStoreHeader(){
   const em = document.getElementById('userEmail');
   if(nm) nm.textContent = db.settings.storeName || 'Signed in';
   if(em) em.textContent = (currentUser && currentUser.email) || '\u00a0';
+  document.querySelectorAll('.cur-label').forEach(el => { el.textContent = db.settings.currency; });
   applyDiscountMode();
 }
 

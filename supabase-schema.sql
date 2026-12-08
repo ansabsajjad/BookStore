@@ -8,9 +8,17 @@
 --  Why UUIDs: a till that is offline has to create books, sales and customers
 --  without the server, so the client mints the id itself. A bigserial column
 --  cannot do that — two offline rows would both claim the same number.
+--
+--  Then run, in this order:
+--    supabase-credit-migration.sql        payments, returns, due dates
+--    supabase-improvements-migration.sql  shared stock, data rules, indexes
 -- ============================================================================
 
 -- ---------------------------------------------------------------- reset ----
+-- Every table the app uses, so a reset never leaves orphans behind.
+drop table if exists stock_moves cascade;
+drop table if exists returns cascade;
+drop table if exists payments cascade;
 drop table if exists purchases cascade;
 drop table if exists sales cascade;
 drop table if exists books cascade;
@@ -118,8 +126,10 @@ create index customers_user_idx  on customers (user_id);
 create index suppliers_user_idx  on suppliers (user_id);
 
 -- ----------------------------------------------------------- updated_at ----
--- Every write stamps updated_at. The sync engine reads it to decide which copy
--- of a row is newer when the same row was touched in two places.
+-- Every write stamps updated_at with the server's clock. Between full syncs the
+-- app only downloads rows whose updated_at is newer than the newest it has
+-- already seen. (When the same row is changed on two devices, the last one to
+-- sync wins — except stock, which is added up; see the improvements migration.)
 create or replace function touch_updated_at() returns trigger
 language plpgsql as $$
 begin

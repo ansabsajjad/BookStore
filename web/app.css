@@ -259,8 +259,10 @@
     display:inline-block; padding:3px 11px; border-radius:var(--r-pill);
     font-size:0.6875rem; font-weight:600; background:var(--primary-soft); color:var(--primary);
   }
-  a.link-btn{ color:var(--primary); cursor:pointer; font-size:0.8125rem; font-weight:600; text-decoration:none; }
-  a.link-btn:hover{ text-decoration:underline; }
+  a.link-btn, button.link-btn{ color:var(--primary); cursor:pointer; font-size:0.8125rem; font-weight:600; text-decoration:none; }
+  button.link-btn{ background:none; border:0; padding:2px 4px; margin:0; font-family:inherit; line-height:inherit; border-radius:6px; }
+  a.link-btn:hover, button.link-btn:hover{ text-decoration:underline; }
+  button.link-btn:focus-visible{ outline:2px solid var(--primary); outline-offset:1px; }
 
   /* ============================ FORMS ============================ */
   label{ display:block; margin-bottom:6px; font-size:0.75rem; font-weight:600; color:var(--sub); }
@@ -748,7 +750,10 @@
   #login-box h2{ margin:6px 0 4px; font-family:var(--font-head); font-size:1.5rem; font-weight:700; color:var(--ink-strong); }
   #login-box .muted{ margin-bottom:26px; font-size:0.875rem; }
   #login-box label{ margin-top:16px; }
-  #login-box button{ width:100%; margin-top:26px; min-height:46px; }
+  /* Only the Sign In button. A bare `#login-box button` also caught the clear (×)
+     chips inside the fields — the ID outranks .field-clear, so they turned into
+     full-width 46px pills hanging under each box. */
+  #login-box > .btn{ width:100%; margin-top:26px; min-height:46px; }
   #login-error{ color:var(--error); font-size:0.8125rem; text-align:center; }
   #login-error:not(:empty){ margin-top:16px; padding:10px 12px; background:var(--error-bg); border-radius:var(--r-3xs); }
   .login-foot{ margin-top:24px; text-align:center; font-size:0.6875rem; color:var(--sub); }
@@ -932,3 +937,46 @@
     border-right:1px solid var(--line); pointer-events:none;
   }
   .phone-field input{ padding-left:62px; }
+
+  /* ---------- Change to hand back (billing) ---------- */
+  .change-due{
+    display:grid; grid-template-columns:1fr auto; align-items:center; gap:2px 16px;
+    margin-top:14px; padding:14px 18px; border-radius:var(--r-lg);
+    background:var(--success-bg); color:var(--success);
+    border:2px solid color-mix(in oklab, var(--success) 45%, transparent);
+  }
+  .change-due[hidden]{ display:none; }
+  .change-due .change-label{ font-family:var(--font-head); font-weight:700; font-size:1.05rem; }
+  .change-due .change-amt{ font-family:var(--font-head); font-weight:700; font-size:1.75rem; grid-row:span 2; text-align:right; }
+  .change-due .change-sub{ font-size:0.8125rem; opacity:.85; }
+  @media (max-width:520px){ .change-due .change-amt{ font-size:1.4rem; } }
+
+  /* keyboard hint on the Complete Sale button */
+  .kbd{
+    display:inline-block; margin-left:8px; padding:1px 6px; border-radius:5px;
+    font:600 0.6875rem/1.4 var(--font-mono); background:color-mix(in oklab, currentColor 18%, transparent);
+  }
+  input.is-invalid{ border-color:var(--error) !important; box-shadow:0 0 0 3px var(--error-bg) !important; }
+
+  /* "Show more" row at the bottom of long tables */
+  tr.more-row td{ text-align:center; padding:12px !important; }
+
+  /* messages can be clicked away */
+  #toast{ cursor:pointer; }
+  #toast.show{ pointer-events:auto; }
+
+  /* new version available (website) / update ready (desktop) */
+  .update-banner{
+    position:fixed; left:50%; bottom:20px; translate:-50% 0; z-index:190;
+    display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+    padding:10px 14px 10px 18px; border-radius:var(--r-pill);
+    background:var(--paper); color:var(--ink-strong); border:1px solid var(--line-2);
+    box-shadow:var(--shadow-lg); font-size:0.875rem; max-width:calc(100vw - 32px);
+  }
+  .update-banner[hidden]{ display:none; }
+  @media (max-width:640px){ .update-banner{ left:16px; right:16px; translate:none; border-radius:var(--r-lg); } }
+
+  .rejected-card{ border-top:1px solid var(--line); margin-top:16px; }
+  .rejected-card[hidden]{ display:none; }
+  .rejected-card h3{ font-family:var(--font-head); font-size:0.9375rem; color:var(--error); }
+  .backup-card h3{ font-family:var(--font-head); font-size:0.9375rem; color:var(--ink-strong); }

@@ -39,6 +39,29 @@ function creditDaysFor(customer){
 }
 function defaultDueDate(customer){ return isoDate(addDays(today0(), creditDaysFor(customer))); }
 
+/* ---------- Worked out once, reused until the data changes ----------
+   Balances used to be recalculated from scratch for every row of every table
+   — every sale checked against every payment and return — several times per
+   sale. Now the lookups are built once per change of data (dataVersion, see
+   02-storage.js) and each customer's ledger is kept until something moves. */
+let _ledgerCache = null;
+function ledgerState(){
+  const key = dataVersion + '|' + db.sales.length + '|' + db.payments.length + '|' + db.returns.length
+            + '|' + db.customers.length + '|' + isoDate(today0()) + '|' + db.settings.reminderDays;
+  const c = _ledgerCache;
+  if(c && c.key === key && c.sales === db.sales && c.payments === db.payments && c.returns === db.returns && c.customers === db.customers) return c;
+  const push = (m, k, v) => { if(k == null) return; const a = m.get(k); if(a) a.push(v); else m.set(k, [v]); };
+  const paidSales = new Set(), returnsBySale = new Map(), paymentsByCustomer = new Map(),
+        ledgerReturnsByCustomer = new Map(), salesByCustomer = new Map();
+  db.payments.forEach(p => { if(p.saleId) paidSales.add(p.saleId); push(paymentsByCustomer, p.customerId, p); });
+  db.returns.forEach(r => { push(returnsBySale, r.saleId, r); if(r.refundMode === 'ledger') push(ledgerReturnsByCustomer, r.customerId, r); });
+  db.sales.forEach(s => push(salesByCustomer, s.customerId, s));
+  _ledgerCache = { key, sales:db.sales, payments:db.payments, returns:db.returns, customers:db.customers,
+                   paidSales, returnsBySale, paymentsByCustomer, ledgerReturnsByCustomer, salesByCustomer,
+                   ledgers:new Map(), receivables:null, ledgerIdx:null };
+  return _ledgerCache;
+}
+
 /* A sale joins the receivables ledger only if it was rung up to a named
    customer AND something has been recorded against it — a due date, a payment
    or a return. Sales made before this feature existed have none of those, so
@@ -46,23 +69,35 @@ function defaultDueDate(customer){ return isoDate(addDays(today0(), creditDaysFo
 function isLedgerSale(s){
   if(!s.customerId) return false;
   if(s.dueDate) return true;
-  if(db.payments.some(p => p.saleId === s.id)) return true;
-  if(db.returns.some(r => r.saleId === s.id)) return true;
-  return false;
+  const st = ledgerState();
+  return st.paidSales.has(s.id) || st.returnsBySale.has(s.id);
 }
+
+/* A bill with no due date and no payment recorded against it was settled in
+   full at the till (bills from before the credit feature, or rung up while it
+   was switched off). Such a bill only enters the ledger because something came
+   back on it, and it must not suddenly read as owed: it starts settled, and a
+   return taken onto the account becomes credit. */
+function settledAtTill(s){ return !s.dueDate && !ledgerState().paidSales.has(s.id); }
 
 /* The whole position for one customer: every bill with what is still open on
    it, plus any credit left over after the oldest bills have been settled. */
 function customerLedger(customerId){
-  const bills = db.sales
-    .filter(s => s.customerId === customerId && isLedgerSale(s))
+  const st = ledgerState();
+  const memo = st.ledgers.get(customerId);
+  if(memo) return memo;
+  let tillPaid = 0;
+  const bills = (st.salesByCustomer.get(customerId) || [])
+    .filter(isLedgerSale)
     .sort((a,b) => new Date(a.date) - new Date(b.date))
-    .map(s => ({ sale:s, gross: s.total, outstanding: s.total }));
+    .map(s => {
+      const paidHere = settledAtTill(s);
+      if(paidHere) tillPaid += s.total;
+      return { sale:s, gross: s.total, outstanding: paidHere ? 0 : s.total, paidAtTill: paidHere };
+    });
 
-  const received = round2(db.payments.filter(p => p.customerId === customerId)
-                                     .reduce((t,p) => t + p.amount, 0));
-  const returned = round2(db.returns.filter(r => r.customerId === customerId && r.refundMode === 'ledger')
-                                    .reduce((t,r) => t + r.amount, 0));
+  const received = round2((st.paymentsByCustomer.get(customerId) || []).reduce((t,p) => t + p.amount, 0));
+  const returned = round2((st.ledgerReturnsByCustomer.get(customerId) || []).reduce((t,r) => t + r.amount, 0));
 
   let credit = round2(received + returned);
   for(const b of bills){
@@ -72,12 +107,15 @@ function customerLedger(customerId){
   }
 
   const outstanding = round2(bills.reduce((t,b) => t + b.outstanding, 0));
-  return {
+  const L = {
     bills, received, returned, credit,
     outstanding,
+    settledAtTill: round2(tillPaid),
     billed: round2(bills.reduce((t,b) => t + b.gross, 0)),
     open: bills.filter(b => !isZero(b.outstanding))
   };
+  st.ledgers.set(customerId, L);
+  return L;
 }
 
 /* What a customer owes right now. Negative means the store owes him. */
@@ -101,6 +139,8 @@ function dueStatus(bill){
    flat list of the individual bills that need chasing. Recomputed on every
    render and entirely from local data, so it works with no connection. */
 function receivables(){
+  const st = ledgerState();
+  if(st.receivables) return st.receivables;
   const customers = [], alerts = [];
   let totalOutstanding = 0, overdue = 0, dueSoon = 0, creditHeld = 0;
 
@@ -119,12 +159,14 @@ function receivables(){
 
   alerts.sort((a,b) => (a.status.days == null ? 1 : a.status.days) - (b.status.days == null ? 1 : b.status.days));
   customers.sort((a,b) => b.ledger.outstanding - a.ledger.outstanding);
-  return { customers, alerts, totalOutstanding, overdue, dueSoon, creditHeld };
+  return st.receivables = { customers, alerts, totalOutstanding, overdue, dueSoon, creditHeld };
 }
 
 /* Every ledger bill keyed by sale id, worked out once per render rather than
    per row — each lookup otherwise walks that customer's whole history. */
 function ledgerIndex(){
+  const st = ledgerState();
+  if(st.ledgerIdx) return st.ledgerIdx;
   const map = new Map();
   const seen = new Set();
   db.sales.forEach(s => {
@@ -133,20 +175,30 @@ function ledgerIndex(){
     customerLedger(s.customerId).bills.forEach(b =>
       map.set(b.sale.id, { outstanding: b.outstanding, status: dueStatus(b) }));
   });
-  return map;
+  return st.ledgerIdx = map;
 }
 
 /* How much of the returned goods on a sale has already come back, per line. */
 function returnedQtyMap(saleId){
   const map = {};
-  db.returns.filter(r => r.saleId === saleId).forEach(r => {
+  (ledgerState().returnsBySale.get(saleId) || []).forEach(r => {
     (r.items||[]).forEach(it => { map[it.idx] = (map[it.idx]||0) + (Number(it.qty)||0); });
   });
   return map;
 }
 
 /* ---------- Dues tab ---------- */
-function renderDues(){
+/* The red count on the Dues menu item is kept up to date on every screen;
+   the Dues page itself is only drawn while it is open. */
+function renderDues(){ updateDuesBadge(); requestView('dues'); requestView('dashboard'); }
+function updateDuesBadge(){
+  const badge = document.getElementById('duesNavBadge');
+  if(!badge) return;
+  const n = receivables().alerts.filter(a => a.status.key === 'overdue' || a.status.key === 'today').length;
+  badge.textContent = n ? String(n) : '';
+  badge.style.display = n ? 'inline-flex' : 'none';
+}
+function _renderDues(){
   const statsEl = document.getElementById('duesStats');
   if(!statsEl) return;
   const R = receivables();
@@ -194,27 +246,22 @@ function renderDues(){
     const balCell = isZero(bal) ? '<span class="pill ok">Settled</span>'
                   : bal > 0 ? '<strong class="low">' + money(bal) + '</strong>'
                             : '<span class="pill ok">' + money(-bal) + ' credit</span>';
-    return `<tr data-dues-row="${x.customer.id}">
+    return `<tr data-dues-row="${escapeHtml(x.customer.id)}">
       <td>${escapeHtml(x.customer.name)}</td>
       <td>${escapeHtml(x.customer.phone || '-')}</td>
       <td>${L.bills.length}</td>
       <td>${money(L.billed)}</td>
-      <td>${money(L.received)}</td>
+      <td>${money(L.received + L.settledAtTill)}</td>
       <td>${balCell}</td>
       <td class="nowrap">
         <button class="small btn" onclick="openPayModal('${attrStr(x.customer.id)}')">Receive Payment</button>
-        <a class="link-btn" onclick="toggleDuesDetail('${attrStr(x.customer.id)}')">Statement</a>
+        <button type="button" class="link-btn" onclick="toggleDuesDetail('${attrStr(x.customer.id)}')">Statement</button>
       </td>
     </tr>`;
   }).join('') || '<tr><td colspan="7" class="muted">Nobody owes anything. 🎉</td></tr>';
-
-  const badge = document.getElementById('duesNavBadge');
-  if(badge){
-    const n = R.alerts.filter(a => a.status.key === 'overdue' || a.status.key === 'today').length;
-    badge.textContent = n ? String(n) : '';
-    badge.style.display = n ? 'inline-flex' : 'none';
-  }
+  updateDuesBadge();
 }
+registerView('dues', 'dues', _renderDues);
 
 /* A full statement for one customer — every bill, payment and return in date
    order, so you can read out exactly how a balance was arrived at. */
@@ -226,12 +273,15 @@ function toggleDuesDetail(customerId){
   document.querySelectorAll('#duesTableBody tr.expand-row').forEach(r => r.remove());
   if(already) return;
 
-  const anchor = document.querySelector('#duesTableBody tr[data-dues-row="' + customerId + '"]');
+  const anchor = document.querySelector('#duesTableBody tr[data-dues-row="' + cssId(customerId) + '"]');
   if(!anchor) return;
 
   const L = customerLedger(customerId);
   const events = [];
-  L.bills.forEach(b => events.push({ date:b.sale.date, what:'Bill #' + b.sale.receiptNo, detail: b.sale.items.reduce((n,i)=>n+i.qty,0) + ' item(s)' + (b.sale.dueDate ? ' · due ' + fmtDate(b.sale.dueDate) : ''), debit:b.gross, credit:0 }));
+  L.bills.forEach(b => {
+    events.push({ date:b.sale.date, what:'Bill #' + b.sale.receiptNo, detail: b.sale.items.reduce((n,i)=>n+i.qty,0) + ' item(s)' + (b.sale.dueDate ? ' · due ' + fmtDate(b.sale.dueDate) : ''), debit:b.gross, credit:0 });
+    if(b.paidAtTill) events.push({ date:b.sale.date, what:'Paid at till', detail:'settled in full when the bill was rung up', debit:0, credit:b.gross });
+  });
   db.payments.filter(p => p.customerId === customerId).forEach(p => events.push({ date:p.date, what:'Payment', detail:(p.method||'') + (p.note ? ' · ' + p.note : ''), debit:0, credit:p.amount }));
   db.returns.filter(r => r.customerId === customerId && r.refundMode === 'ledger').forEach(r => events.push({ date:r.date, what:'Return', detail:(r.items||[]).map(i => i.title + ' x' + i.qty).join(', '), debit:0, credit:r.amount }));
   events.sort((a,b) => new Date(a.date) - new Date(b.date));
@@ -349,6 +399,21 @@ async function savePayment(){
 /* ---------- Returns ---------- */
 let returnSale = null;
 
+/* The most cash that can be handed back on this bill: what was actually paid
+   on it, less anything already refunded. A bill still owed in full has had
+   nothing paid on it, so a return there can only come off the account —
+   handing over cash as well would let the customer keep the money AND still
+   owe nothing. */
+function cashRefundableOn(sale){
+  const rets = ledgerState().returnsBySale.get(sale.id) || [];
+  const cashBack   = rets.filter(r => r.refundMode === 'cash').reduce((t,r) => t + r.amount, 0);
+  const ledgerBack = rets.filter(r => r.refundMode === 'ledger').reduce((t,r) => t + r.amount, 0);
+  if(!sale.customerId || !isLedgerSale(sale)) return round2(Math.max(0, sale.total - cashBack - ledgerBack));
+  const bill = customerLedger(sale.customerId).bills.find(b => b.sale.id === sale.id);
+  if(!bill) return round2(Math.max(0, sale.total - cashBack - ledgerBack));
+  return round2(Math.max(0, bill.gross - bill.outstanding - ledgerBack - cashBack));
+}
+
 function openReturnModal(saleId){
   const sale = db.sales.find(s => s.id === saleId);
   if(!sale){ toast('Sale not found'); return; }
@@ -440,7 +505,11 @@ function updateReturnTotal(){
   const mode = document.getElementById('returnMode').value;
   if(!refund){ el.textContent = 'Enter the quantities coming back.'; return; }
   if(mode === 'cash'){
-    el.innerHTML = 'You hand back <strong>' + money(refund) + '</strong> in cash.';
+    const cap = cashRefundableOn(returnSale);
+    el.innerHTML = refund > cap + 0.005
+      ? '<span class="low">Only <strong>' + money(cap) + '</strong> was paid on this bill, so at most that can be handed back in cash.'
+        + (returnSale.customerId ? ' Choose “Credit on account” to take the rest off what he owes.' : '') + '</span>'
+      : 'You hand back <strong>' + money(refund) + '</strong> in cash.';
   } else {
     const bal = customerBalance(returnSale.customerId);
     const after = round2(bal - refund);
@@ -463,11 +532,19 @@ async function saveReturn(){
   const share = returnSale.subtotal > 0 ? (returnSale.total / returnSale.subtotal) : 1;
   const refund = round2(gross * share);
   const mode = returnSale.customerId ? document.getElementById('returnMode').value : 'cash';
+  if(mode === 'cash'){
+    const cap = cashRefundableOn(returnSale);
+    if(refund > cap + 0.005){
+      toast('Only ' + moneyText(cap) + ' was paid on this bill — that is the most that can be refunded in cash.'
+            + (returnSale.customerId ? ' Choose “Credit on account” instead.' : ''), { ms: 8000 });
+      return;
+    }
+  }
 
   const ok = await askConfirm({
     kind:'neutral',
     title:'Record this return?',
-    message: lines.map(l => l.qty + ' × ' + l.title).join(', ') + ' — ' + money(refund)
+    message: lines.map(l => l.qty + ' × ' + escapeHtml(l.title)).join(', ') + ' — ' + money(refund)
              + (mode === 'cash' ? ', refunded in cash.' : ', taken off the customer’s account.'),
     confirmText:'Record Return'
   });
@@ -480,14 +557,15 @@ async function saveReturn(){
     amount: refund, refundMode: mode,
     note: document.getElementById('returnNote').value.trim()
   };
-  db.returns.unshift(ret);
-  await mutate('returns','upsert', returnRow(ret));
-
+  /* the return and its restocks are saved together, or not at all */
+  const ops = [{ table:'returns', type:'upsert', row: returnRow(ret) }];
   for(const l of lines){
     if(l.condition !== 'good' || !l.bookId) continue;
     const b = db.books.find(x => x.id === l.bookId);
-    if(b){ b.stock = b.stock + l.qty; await mutate('books','upsert', bookRow(b)); }
+    if(b){ b.stock = b.stock + l.qty; ops.push(stockOp(b.id, l.qty, 'return')); }
   }
+  db.returns.unshift(ret);
+  await mutateMany(ops);
 
   const saleId = returnSale.id;
   closeReturnModal();

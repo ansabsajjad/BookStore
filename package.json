@@ -8,7 +8,7 @@
     "build": "tauri build",
     "tauri": "tauri",
     "keygen": "tauri signer generate -w .tauri/bookstore.key",
-    "serve": "npx --yes serve web"
+    "server": "npx --yes serve web"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

@@ -17,10 +17,10 @@ const sb = window.supabase
   : (()=>{
       const dead = { message:'Supabase library unavailable (network)' };
       const q = { select:()=>q, insert:()=>q, update:()=>q, upsert:()=>q, delete:()=>q, eq:()=>q,
-                  order:()=>q, limit:()=>q, range:()=>q, maybeSingle:async()=>({data:null,error:dead}),
+                  order:()=>q, limit:()=>q, range:()=>q, gte:()=>q, gt:()=>q, maybeSingle:async()=>({data:null,error:dead}),
                   then:r=>r({data:null,error:dead}) };
       return { auth:{ getSession:async()=>({data:{session:null}}), signInWithPassword:async()=>({error:dead}), signOut:async()=>{} },
-               from:()=>q };
+               from:()=>q, rpc:async()=>({data:null,error:dead}) };
     })();
 
 let currentUser = null;

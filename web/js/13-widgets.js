@@ -124,25 +124,115 @@ document.addEventListener('change', refreshClears);
 
 /* ---------- Tables ----------
    Copies each column's header onto its cells so narrow screens can show the
-   tables as labelled cards, and keeps the table roles intact while they do. */
-function decorateTables(){
-  document.querySelectorAll('.table-wrap table').forEach(table=>{
-    const heads = [...table.querySelectorAll('thead th')].map(th=>th.textContent.trim());
-    table.setAttribute('role','table');
-    table.querySelectorAll('thead, tbody, tfoot').forEach(g=>g.setAttribute('role','rowgroup'));
-    table.querySelectorAll('tr').forEach(tr=>tr.setAttribute('role','row'));
-    table.querySelectorAll('th').forEach(th=>th.setAttribute('role','columnheader'));
-    table.querySelectorAll('tbody tr').forEach(tr=>{
-      [...tr.children].forEach((td,i)=>{
-        td.setAttribute('role','cell');
-        td.setAttribute('data-label', td.colSpan > 1 ? '' : (heads[i] || ''));
-      });
+   tables as labelled cards, and keeps the table roles intact while they do.
+   Only the tables that actually changed are re-labelled — this used to walk
+   every cell of every table (thousands, with a long sales history) on every
+   keystroke anywhere in the app. */
+function decorateTable(table){
+  const heads = [...table.querySelectorAll('thead th')].map(th=>th.textContent.trim());
+  table.setAttribute('role','table');
+  table.querySelectorAll('thead, tbody, tfoot').forEach(g=>g.setAttribute('role','rowgroup'));
+  table.querySelectorAll('tr').forEach(tr=>tr.setAttribute('role','row'));
+  table.querySelectorAll('th').forEach(th=>th.setAttribute('role','columnheader'));
+  table.querySelectorAll('tbody tr').forEach(tr=>{
+    [...tr.children].forEach((td,i)=>{
+      td.setAttribute('role','cell');
+      td.setAttribute('data-label', td.colSpan > 1 ? '' : (heads[i] || ''));
     });
   });
 }
+function decorateTables(list){
+  (list || document.querySelectorAll('.table-wrap table')).forEach(decorateTable);
+}
+const tablesToDecorate = new Set();
 let tableDecorTimer = null;
-new MutationObserver(()=>{
+new MutationObserver(muts=>{
+  for(const m of muts){
+    const el = m.target && m.target.nodeType === 1 ? m.target : null;
+    if(!el) continue;
+    const t = el.closest('.table-wrap table');
+    if(t){ tablesToDecorate.add(t); continue; }
+    m.addedNodes.forEach(n=>{
+      if(n.nodeType !== 1) return;
+      if(n.matches && n.matches('.table-wrap table')) tablesToDecorate.add(n);
+      if(n.querySelectorAll) n.querySelectorAll('.table-wrap table').forEach(x=>tablesToDecorate.add(x));
+    });
+  }
+  if(!tablesToDecorate.size) return;
   clearTimeout(tableDecorTimer);
-  tableDecorTimer = setTimeout(decorateTables, 0);
+  tableDecorTimer = setTimeout(()=>{
+    const list = [...tablesToDecorate]; tablesToDecorate.clear();
+    decorateTables(list.filter(t => t.isConnected));
+  }, 0);
 }).observe(document.body, {childList:true, subtree:true});
 
+/* ---------- Dialogs: Escape, focus ----------
+   One Escape handler for every dialog, closing only the one on top — it used
+   to close a confirmation AND the return form underneath it, losing the
+   quantities typed in. While a dialog is open, Tab stays inside it; when it
+   closes, the focus goes back to whatever opened it. */
+const DIALOGS = [   // topmost first
+  ['confirm-modal', () => closeConfirm(false)],
+  ['cust-modal',    () => closeCustomerModal()],
+  ['return-modal',  () => closeReturnModal()],
+  ['pay-modal',     () => closePayModal()],
+  ['wipe-modal',    () => closeWipeModal()],
+  ['receipt-modal', () => closeReceipt()]
+];
+function topDialog(){
+  for(const [id, close] of DIALOGS){
+    const el = document.getElementById(id);
+    if(el && el.classList.contains('show')) return { el, close };
+  }
+  return null;
+}
+document.addEventListener('keydown', e=>{
+  if(e.key !== 'Escape') return;
+  if(e.target && e.target.closest && e.target.closest('.combo.open')) return;   // first Escape closes a dropdown list
+  const top = topDialog();
+  if(!top) return;
+  e.preventDefault();
+  e.stopPropagation();
+  top.close();
+});
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function visibleFocusables(root){
+  return [...root.querySelectorAll(FOCUSABLE)].filter(x => x.offsetParent !== null || x === document.activeElement);
+}
+document.addEventListener('keydown', e=>{
+  if(e.key !== 'Tab') return;
+  const top = topDialog();
+  if(!top) return;
+  const items = visibleFocusables(top.el);
+  if(!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if(!top.el.contains(document.activeElement)){ e.preventDefault(); first.focus(); return; }
+  if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+});
+(()=>{
+  const opener = new Map();
+  DIALOGS.forEach(([id]) => {
+    const el = document.getElementById(id);
+    if(!el) return;
+    let wasOpen = el.classList.contains('show');
+    new MutationObserver(()=>{
+      const open = el.classList.contains('show');
+      if(open === wasOpen) return;
+      wasOpen = open;
+      if(open){
+        const prev = document.activeElement;
+        if(prev && !el.contains(prev)) opener.set(id, prev);
+        setTimeout(()=>{
+          if(el.contains(document.activeElement)) return;      // the dialog chose its own field
+          const items = visibleFocusables(el);
+          if(items.length) items[0].focus();
+        }, 80);
+      } else {
+        const prev = opener.get(id);
+        opener.delete(id);
+        if(prev && prev.isConnected && !topDialog()) try{ prev.focus(); }catch(e){}
+      }
+    }).observe(el, { attributes:true, attributeFilter:['class'] });
+  });
+})();

@@ -2,9 +2,20 @@
 
    Its only job is to make the app itself openable with no connection. Business
    data does not pass through here; that lives in IndexedDB and the outbox
-   inside the page. Bump CACHE when you deploy so old shells are cleared out. */
+   inside the page.
 
-const CACHE = 'bookstore-shell-v6';
+   One version at a time. Every file of the app is served from the cache of
+   ONE version, so a deploy can never leave new HTML running with old scripts
+   (they share one global scope, and a mix breaks the app). A new deploy is
+   downloaded in the background into its own cache; the page then offers to
+   switch, and otherwise it takes over the next time the app is opened.
+
+   The version name below is stamped at deploy time by scripts/stamp-sw.mjs
+   (Vercel runs it as the build command), so it changes on every deploy
+   without anyone having to remember to bump it. */
+
+const VERSION = '__BUILD_ID__';
+const CACHE = 'bookstore-shell-' + VERSION;
 
 const SHELL = [
   './',
@@ -38,62 +49,61 @@ const SHELL = [
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE)
-      /* One file at a time, not addAll(): addAll() fails the whole install if a
-         single file is missing (it did — web/fonts was never committed, so the
-         deployed site had no fonts), and then the app never works offline at
-         all. A missing font now just means the fallback font. */
-      .then(c => Promise.all(SHELL.map(url =>
-        c.add(url).catch(err => console.warn('sw: could not cache', url, err))
-      )))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE).then(c => Promise.all(SHELL.map(url =>
+      /* cache:'reload' skips the browser's HTTP cache, so the new version is
+         really the new files. One file at a time, not addAll(): a single
+         missing file (a font, say) must not stop the whole app working
+         offline — a missing font just means the fallback font. */
+      fetch(new Request(url, { cache: 'reload' }))
+        .then(res => { if(res.ok) return c.put(url, res); throw new Error(res.status + ' ' + url); })
+        .catch(err => console.warn('sw: could not cache', url, err))
+    )))
   );
+  // no skipWaiting() here: the page asks for it when the user chooses to update
+});
+
+self.addEventListener('message', event => {
+  if(event.data === 'skipWaiting') self.skipWaiting();
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('bookstore-shell-') && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', event => {
   const req = event.request;
-  if (req.method !== 'GET') return;
+  if(req.method !== 'GET') return;
 
   const url = new URL(req.url);
 
   // Never cache Supabase traffic — the sync engine needs real answers, and a
   // cached "success" would make the app think a write had landed.
-  if (url.origin !== self.location.origin) return;
+  if(url.origin !== self.location.origin) return;
 
-  // Pages: try the network first so a new deploy is picked up on the next
-  // launch, fall back to the cached shell when there is nothing to reach.
-  if (req.mode === 'navigate') {
+  /* Pages: the cached index.html of THIS version, so the page always matches
+     the scripts it loads. Only when this version has no copy yet (the very
+     first visit) is the network asked. */
+  if(req.mode === 'navigate'){
     event.respondWith(
-      fetch(req)
-        .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put('./index.html', copy));
-          return res;
-        })
-        .catch(() => caches.match('./index.html').then(r => r || caches.match('./')))
+      caches.open(CACHE).then(c => c.match('./index.html').then(hit => hit || fetch(req).then(res => {
+        if(res.ok) c.put('./index.html', res.clone());
+        return res;
+      })))
     );
     return;
   }
 
-  // Everything else: serve from cache, refresh it in the background.
+  /* Everything else: this version's copy, or the network for anything not in
+     the list. Only successful answers are ever stored — a 404 or 500 page is
+     never kept and served back later. */
   event.respondWith(
-    caches.match(req).then(hit => {
-      const live = fetch(req).then(res => {
-        if (res && res.status === 200 && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy));
-        }
-        return res;
-      }).catch(() => hit);
-      return hit || live;
-    })
+    caches.open(CACHE).then(c => c.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
+      if(res && res.ok && res.type === 'basic') c.put(req, res.clone());
+      return res;
+    })))
   );
 });

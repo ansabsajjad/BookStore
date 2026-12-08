@@ -140,7 +140,7 @@
   <div class="tab-pane" id="tab-billing" style="display:none;">
     <div class="card">
       <h2>Add Items to Bill</h2>
-      <input class="search" type="text" id="billSearch" placeholder="Search by title, author, or ISBN...">
+      <input class="search" type="text" id="billSearch" placeholder="Search by title, author or ISBN — or scan a barcode" aria-label="Search books or scan a barcode" autocomplete="off">
       <div id="billSearchResults"></div>
     </div>
 
@@ -153,7 +153,7 @@
 
       <div class="row cols-2" style="margin-top:14px;">
         <div>
-          <label>Customer Name (optional)</label>
+          <label for="custName">Customer Name (optional)</label>
           <div class="combo" data-combo="custName">
             <input type="text" id="custName" placeholder="Select or type a name" autocomplete="off">
             <button type="button" class="combo-toggle" tabindex="-1" aria-label="Show customers"></button>
@@ -161,16 +161,16 @@
           </div>
         </div>
         <div>
-          <label>Customer Phone (optional)</label>
+          <label for="custPhone">Customer Phone (optional)</label>
           <div class="phone-field"><span class="phone-prefix" aria-hidden="true">+92</span><input type="tel" id="custPhone" placeholder="300 1234567" autocomplete="off" aria-label="Phone number after +92"></div>
         </div>
       </div>
 
       <div class="row cols-3" style="margin-top:10px;">
         <div>
-          <label>Discount</label>
+          <label for="discountValue">Discount</label>
           <div class="input-group">
-            <select id="discountType" style="max-width:150px;">
+            <select id="discountType" style="max-width:150px;" aria-label="Discount type">
               <option value="percent">Percent (%)</option>
               <option value="fixed" id="discountFixedOpt">Fixed (Rs.)</option>
             </select>
@@ -179,11 +179,11 @@
           <div class="muted" id="discountHint" style="margin-top:3px;">&nbsp;</div>
         </div>
         <div>
-          <label>Tax / GST (%)</label>
+          <label for="taxPct">Tax / GST (%)</label>
           <input type="number" id="taxPct" min="0" max="100" placeholder="0">
         </div>
         <div>
-          <label>Payment Method</label>
+          <label for="paymentMethod">Payment Method</label>
           <select id="paymentMethod">
             <option>Cash</option>
             <option>Card</option>
@@ -195,12 +195,12 @@
 
       <div class="row cols-3" style="margin-top:10px;">
         <div>
-          <label>Amount Received</label>
+          <label for="amtReceived">Amount Received</label>
           <input type="number" id="amtReceived" min="0" step="0.01" placeholder="0.00">
           <div class="muted" id="receivedHint" style="margin-top:3px;">Leave blank if he is paying the bill in full.</div>
         </div>
         <div>
-          <label>Payment Due By</label>
+          <label for="dueDate">Payment Due By</label>
           <input type="date" id="dueDate">
           <div class="muted" id="dueHint" style="margin-top:3px;">&nbsp;</div>
         </div>
@@ -217,10 +217,11 @@
         <div class="grand">Total: <span id="sumTotal">Rs.0.00</span></div>
         <div id="creditLines"></div>
       </div>
+      <div id="changeDue" class="change-due" role="status" aria-live="polite" hidden></div>
 
       <div class="action-row" style="margin-top:14px; text-align:right;">
         <button class="btn secondary" onclick="clearCart()">Clear Bill</button>
-        <button class="btn" onclick="completeSale()">Complete Sale & Print Receipt</button>
+        <button class="btn" onclick="completeSale()" title="Shortcut: F9">Complete Sale & Print Receipt <kbd class="kbd">F9</kbd></button>
       </div>
     </div>
   </div>
@@ -231,25 +232,25 @@
       <h2 id="invFormTitle">Add New Book</h2>
       <input type="hidden" id="editId">
       <div class="row cols-3">
-        <div><label>Title *</label><input type="text" id="fTitle"></div>
-        <div><label>Author</label><input type="text" id="fAuthor"></div>
-        <div><label>ISBN / Code</label><input type="text" id="fIsbn"></div>
+        <div><label for="fTitle">Title *</label><input type="text" id="fTitle"></div>
+        <div><label for="fAuthor">Author</label><input type="text" id="fAuthor"></div>
+        <div><label for="fIsbn">ISBN / Code</label><input type="text" id="fIsbn"></div>
       </div>
       <div class="row cols-4" style="margin-top:10px;">
-        <div><label>Category</label>
+        <div><label for="fCategory">Category</label>
           <div class="combo" data-combo="fCategory">
             <input type="text" id="fCategory" placeholder="Select or type new..." autocomplete="off">
             <button type="button" class="combo-toggle" tabindex="-1" aria-label="Show categories"></button>
             <div class="combo-list" role="listbox"></div>
           </div>
         </div>
-        <div><label>Cost Price (Rs.)</label><input type="number" id="fCost" min="0" step="0.01" placeholder="0.00"></div>
-        <div><label>Selling Price (Rs.) *</label><input type="number" id="fPrice" min="0" step="0.01" placeholder="0.00"></div>
-        <div><label>Stock Quantity *</label><input type="number" id="fStock" min="0" placeholder="0"></div>
+        <div><label for="fCost">Cost Price (<span class="cur-label">Rs.</span>)</label><input type="number" id="fCost" min="0" step="0.01" placeholder="0.00"></div>
+        <div><label for="fPrice">Selling Price (<span class="cur-label">Rs.</span>) *</label><input type="number" id="fPrice" min="0" step="0.01" placeholder="0.00"></div>
+        <div><label for="fStock">Stock Quantity *</label><input type="number" id="fStock" min="0" placeholder="0"></div>
       </div>
       <div class="row cols-4" style="margin-top:10px;">
         <div>
-          <label>Reorder Alert Level</label>
+          <label for="fReorder">Reorder Alert Level</label>
           <input type="number" id="fReorder" min="0" placeholder="3">
           <div class="muted" id="reorderHint" style="margin-top:4px;">&nbsp;</div>
         </div>
@@ -266,8 +267,8 @@
         <span class="muted" id="invSummary"></span>
       </div>
       <div class="row cols-2">
-        <input class="search" type="text" id="invSearch" placeholder="Search inventory..." oninput="renderInventory()">
-        <select id="invCategoryFilter" onchange="renderInventory()"><option value="">All Categories</option></select>
+        <input class="search" type="text" id="invSearch" placeholder="Search inventory..." aria-label="Search inventory">
+        <select id="invCategoryFilter" aria-label="Filter by category"><option value="">All Categories</option></select>
       </div>
       <div class="table-wrap"><table>
         <thead><tr><th>Title</th><th>Author</th><th>Category</th><th>Price</th><th>Stock</th><th></th></tr></thead>
@@ -282,10 +283,10 @@
       <h2 id="supFormTitle">Add Supplier</h2>
       <input type="hidden" id="supEditId">
       <div class="row cols-4">
-        <div><label>Name *</label><input type="text" id="supName"></div>
-        <div><label>Contact Person</label><input type="text" id="supContact"></div>
+        <div><label for="supName">Name *</label><input type="text" id="supName"></div>
+        <div><label for="supContact">Contact Person</label><input type="text" id="supContact"></div>
         <div><label for="supPhone">Phone</label><div class="phone-field"><span class="phone-prefix" aria-hidden="true">+92</span><input type="tel" id="supPhone" placeholder="300 1234567" autocomplete="off" aria-label="Phone number after +92"></div></div>
-        <div><label>Notes</label><input type="text" id="supNotes"></div>
+        <div><label for="supNotes">Notes</label><input type="text" id="supNotes"></div>
       </div>
       <div class="action-row" style="margin-top:12px;">
         <button class="btn" onclick="saveSupplier()">Save Supplier</button>
@@ -304,22 +305,22 @@
     <div class="card">
       <h2>Record a Purchase / Restock</h2>
       <div class="row cols-4">
-        <div><label>Supplier</label><select id="purSupplier"><option value="">-- none --</option></select></div>
-        <div><label>Book</label><input type="text" id="purBookSearch" list="allBooksList" placeholder="Search title..." autocomplete="off"><datalist id="allBooksList"></datalist></div>
-        <div><label>Quantity *</label><input type="number" id="purQty" min="1" placeholder="1"></div>
-        <div><label>Cost Each (Rs.) *</label><input type="number" id="purCost" min="0" step="0.01" placeholder="0.00"></div>
+        <div><label for="purSupplier">Supplier</label><select id="purSupplier"><option value="">-- none --</option></select></div>
+        <div><label for="purBookSearch">Book</label><input type="text" id="purBookSearch" list="allBooksList" placeholder="Search title..." autocomplete="off"><datalist id="allBooksList"></datalist></div>
+        <div><label for="purQty">Quantity *</label><input type="number" id="purQty" min="1" placeholder="1"></div>
+        <div><label for="purCost">Cost Each (<span class="cur-label">Rs.</span>) *</label><input type="number" id="purCost" min="0" step="0.01" placeholder="0.00"></div>
       </div>
       <div class="row cols-2" style="margin-top:10px;">
-        <div><label>Notes</label><input type="text" id="purNotes"></div>
+        <div><label for="purNotes">Notes</label><input type="text" id="purNotes"></div>
       </div>
-      <p class="muted">Stock and cost price update automatically on the matched book.</p>
+      <p class="muted">Stock goes up on the matched book, and its cost price becomes the average of the copies already on the shelf and the ones that just came in.</p>
       <div style="margin-top:8px;">
         <button class="btn" onclick="recordPurchase()">Record Purchase</button>
       </div>
     </div>
 
     <div class="card">
-      <h2>Recent Purchases</h2>
+      <h2>Purchase History</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>Date</th><th>Book</th><th>Supplier</th><th>Qty</th><th>Cost Each</th></tr></thead>
         <tbody id="purTableBody"></tbody>
@@ -334,7 +335,7 @@
         <h2>Customers</h2>
         <button class="btn" type="button" onclick="openCustomerModal()">+ Add Customer</button>
       </div>
-      <input class="search" type="text" id="custSearch" placeholder="Search customers..." oninput="renderCustomers()">
+      <input class="search" type="text" id="custSearch" placeholder="Search by name or phone..." aria-label="Search customers">
       <div class="table-wrap"><table>
         <thead><tr><th>Name</th><th>Phone</th><th>Total Spent</th><th>Orders</th><th>Balance</th><th></th></tr></thead>
         <tbody id="custTableBody"></tbody>
@@ -364,7 +365,7 @@
 
     <div class="card">
       <h2>Customer balances</h2>
-      <input class="search" type="text" id="duesSearch" placeholder="Search customers...">
+      <input class="search" type="text" id="duesSearch" placeholder="Search customers..." aria-label="Search customer balances">
       <div class="table-wrap"><table>
         <thead><tr><th>Customer</th><th>Phone</th><th>Bills</th><th>Billed</th><th>Received</th><th>Balance</th><th></th></tr></thead>
         <tbody id="duesTableBody"></tbody>
@@ -394,12 +395,13 @@
           <button class="btn" type="button" onclick="exportSalesCSV()">⬇️ Export CSV</button>
         </div>
       </div>
+      <input class="search" type="text" id="salesSearch" placeholder="Search by receipt #, customer, phone or book..." aria-label="Search sales" autocomplete="off">
       <div class="row cols-4 sales-filter range-custom" id="salesCustom" hidden>
         <div><label for="salesFrom">From</label><input type="date" id="salesFrom" onchange="renderSales()"></div>
         <div><label for="salesTo">To</label><input type="date" id="salesTo" onchange="renderSales()"></div>
       </div>
       <div class="table-wrap" style="margin-top:10px;"><table>
-        <thead><tr><th>Receipt #</th><th>Date</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th></th></tr></thead>
+        <thead><tr><th>Receipt #</th><th>Date</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th><th></th></tr></thead>
         <tbody id="salesTableBody"></tbody>
       </table></div>
     </div>
@@ -410,25 +412,25 @@
     <div class="card">
       <h2>Store Details (shown on receipts)</h2>
       <div class="row cols-2">
-        <div><label>Store Name</label><input type="text" id="setStoreName"></div>
-        <div><label>Phone</label><input type="text" id="setPhone"></div>
+        <div><label for="setStoreName">Store Name</label><input type="text" id="setStoreName"></div>
+        <div><label for="setPhone">Phone</label><input type="text" id="setPhone"></div>
       </div>
       <div class="row cols-2" style="margin-top:10px;">
-        <div><label>Address</label><input type="text" id="setAddress"></div>
-        <div><label>Footer note (e.g. return policy) — each line prints as its own line</label><textarea id="setFooter" rows="3"></textarea></div>
+        <div><label for="setAddress">Address</label><input type="text" id="setAddress"></div>
+        <div><label for="setFooter">Footer note (e.g. return policy) — each line prints as its own line</label><textarea id="setFooter" rows="3"></textarea></div>
       </div>
       <div style="margin-top:10px;">
-        <label>Currency Symbol</label>
+        <label for="setCurrency">Currency Symbol</label>
         <input type="text" id="setCurrency" style="width:100px;">
       </div>
       <div style="margin-top:10px;">
-        <label>Receipt Logo (optional, small image)</label>
+        <label for="setLogoFile">Receipt Logo (optional, small image)</label>
         <input type="file" id="setLogoFile" accept="image/*" onchange="handleLogoUpload(event)">
         <img id="logoPreview" class="logo-preview" style="display:none;">
         <div><button class="btn secondary small" style="margin-top:6px;" onclick="removeLogo()">Remove Logo</button></div>
       </div>
       <div style="margin-top:10px;">
-        <label>Default Receipt Size</label>
+        <label for="setReceiptSize">Default Receipt Size</label>
         <select id="setReceiptSize">
           <option value="thermal">Thermal printer (narrow roll)</option>
           <option value="a4">Regular printer (A4 / Letter)</option>
@@ -472,6 +474,21 @@
         <div style="font-size:0.875rem;">Status: <strong id="syncState">…</strong></div>
         <button class="btn secondary" onclick="syncNow(true)">Sync now</button>
       </div>
+      <div id="rejectedCard" class="rejected-card" hidden>
+        <div class="flex-between" style="margin-top:16px;">
+          <h3 style="margin:0;">Refused by the server <span class="muted" id="rejectedCount"></span></h3>
+        </div>
+        <p class="muted">These changes were sent but the server would not accept them. They are kept here instead of being thrown away. Fix the cause (shown on the right), then retry — or download them for safe keeping.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>When</th><th>Change</th><th>Record</th><th>Reason</th></tr></thead>
+          <tbody id="rejectedBody"></tbody>
+        </table></div>
+        <div class="action-row" style="margin-top:10px;">
+          <button class="btn secondary" type="button" onclick="retryRejected()">Retry all</button>
+          <button class="btn secondary" type="button" onclick="downloadRejected()">⬇️ Download</button>
+          <button class="btn danger" type="button" onclick="discardRejected()">Discard</button>
+        </div>
+      </div>
     </div>
 
     <div class="card backup-card">
@@ -480,11 +497,14 @@
       <div class="action-row" style="margin-top:14px;">
         <button class="btn secondary" onclick="exportData()">⬇️ Export Backup (JSON)</button>
         <label class="btn secondary">
-          ⬆️ Import Backup
-          <input type="file" accept=".json" style="display:none;" onchange="importData(event)">
+          ⬆️ Restore from Backup File
+          <input type="file" accept=".json,application/json" style="display:none;" onchange="importData(event)">
         </label>
-        <button class="btn danger wipe-btn" onclick="wipeData()">Erase All Data</button>
+        <button class="btn danger wipe-btn" onclick="wipeData()">Erase Data…</button>
       </div>
+      <h3 style="margin:20px 0 6px;">Automatic backups on this device</h3>
+      <p class="muted">A full copy is kept here once a day after a successful sync (the last 7 days). Restoring one brings its records back without deleting anything else.</p>
+      <div id="backupList"><p class="muted">…</p></div>
     </div>
   </div>
 
@@ -493,7 +513,7 @@
 </div><!-- /.shell -->
 
 <!-- Receipt Modal -->
-<div id="receipt-modal">
+<div id="receipt-modal" role="dialog" aria-modal="true" aria-label="Receipt">
   <div>
     <div id="receipt-paper"></div>
     <div class="receipt-actions">
@@ -608,7 +628,8 @@
     <label class="wipe-all"><input type="checkbox" id="wipeSelectAll" onchange="wipeToggleAll(this.checked)"> Select everything</label>
     <div id="wipeOpts"></div>
 
-    <div class="wipe-warn">This permanently deletes the selected data and cannot be undone. Export a backup first if you are not sure.</div>
+    <div class="wipe-warn">This permanently deletes the selected data from the server and every device, and cannot be undone. Anything not yet synced is sent first, and a backup of everything is kept on this device just before erasing.</div>
+    <div class="wipe-warn" id="wipeOnlineNote" hidden>You are offline. Erasing needs a connection.</div>
 
     <label for="wipeConfirmText">Type <strong>ERASE</strong> to confirm</label>
     <input type="text" id="wipeConfirmText" autocomplete="off" placeholder="ERASE" oninput="updateWipeButton()">
@@ -620,7 +641,8 @@
   </div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite" title="Click to dismiss"></div>
+<div id="updateBanner" class="update-banner" role="status" hidden></div>
 
 </div><!-- /#app-root -->
 

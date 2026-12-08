@@ -32,16 +32,66 @@ function statCardHTML(s){
     </div>`;
 }
 
+/* ---------- Sales figures ----------
+   How the numbers are worked out (one function, so the Dashboard, the tests
+   and anything else that needs them agree):
+     · A bill's total is already AFTER its discount, so the discount is not
+       taken off a second time.
+     · Tax is collected for the government, not earned: revenue and profit are
+       counted without it, and the tax shows on its own tile.
+     · Goods that came back count against the period in which they came back
+       (the same rule Sales History uses). Their share of tax comes off "tax
+       collected", the rest off revenue.
+     · Cost of goods counts what was sold, less the cost of copies that went
+       back on the shelf. A damaged return's cost stays in — it is a real loss.
+   `inRange(date)` decides which sales and returns count. */
+function salesFigures(inRange){
+  const saleById = new Map(db.sales.map(s => [s.id, s]));
+  const exTaxShare = s => (s && s.total > 0) ? Math.max(0, Math.min(1, (s.total - (s.taxAmt||0)) / s.total)) : 1;
+  let count = 0, billed = 0, tax = 0, cogs = 0, discount = 0;
+  const sellerCounts = {};
+  db.sales.forEach(s => {
+    if(!inRange(s.date)) return;
+    count++;
+    billed += s.total || 0;
+    tax += s.taxAmt || 0;
+    discount += s.discAmt || 0;
+    (s.items||[]).forEach(it => {
+      cogs += (it.cost||0) * it.qty;
+      sellerCounts[it.title] = (sellerCounts[it.title]||0) + it.qty;
+    });
+  });
+  let returned = 0, returnedTax = 0, returnedCost = 0, damagedCost = 0;
+  db.returns.forEach(r => {
+    if(!inRange(r.date)) return;
+    const sale = saleById.get(r.saleId);
+    const share = exTaxShare(sale);
+    returned += r.amount;
+    returnedTax += r.amount * (1 - share);
+    (r.items||[]).forEach(it => {
+      const cost = (it.cost != null ? it.cost
+                   : (sale && sale.items[it.idx] ? (sale.items[it.idx].cost || 0) : 0)) * it.qty;
+      if(it.condition === 'good') returnedCost += cost; else damagedCost += cost;
+    });
+  });
+  const revenue = round2((billed - tax) - (returned - returnedTax));   // excluding tax, after returns
+  const netCOGS = round2(cogs - returnedCost);
+  return {
+    count, billed: round2(billed), discount: round2(discount),
+    tax: round2(tax - returnedTax), returned: round2(returned),
+    revenue, cogs: netCOGS, profit: round2(revenue - netCOGS),
+    damagedCost: round2(damagedCost), sellerCounts
+  };
+}
+
 /* ---------- Dashboard ---------- */
-function renderDashboard(){
-  const cur = db.settings.currency;
+function renderDashboard(){ requestView('dashboard'); }
+function _renderDashboard(){
   const books = db.books;
   /* The range picker on "Sales Performance" decides which sales and returns
-     count towards Total Sales, Revenue, Profit and Top Sellers. Stock, money
-     owed, low stock and the fixed Today / This Month tiles ignore it. */
+     count towards Total Sales, Revenue, Profit, Tax and Top Sellers. Stock,
+     money owed, low stock and the fixed Today / This Month tiles ignore it. */
   const B = rangeBounds('dash');
-  const sales = db.sales.filter(s => inBounds(B, s.date));
-  const returnsInRange = db.returns.filter(r => inBounds(B, r.date));
   const rangeName = rangeLabel('dash');
 
   const totalTitles = books.length;
@@ -53,46 +103,13 @@ function renderDashboard(){
   const now = new Date();
   const todayStr = now.toDateString();
   const thisMonth = now.getMonth(), thisYear = now.getFullYear();
-
-  let totalRevenue=0, totalDiscount=0, totalCOGS=0, todayRevenue=0, monthRevenue=0, todayCount=0, monthCount=0;
-  const sellerCounts = {};
-  db.sales.forEach(s=>{
-    const d = new Date(s.date);
-    const isToday = d.toDateString()===todayStr;
-    const isMonth = d.getMonth()===thisMonth && d.getFullYear()===thisYear;
-    if(isToday){ todayRevenue += s.total||0; todayCount++; }
-    if(isMonth){ monthRevenue += s.total||0; monthCount++; }
-  });
-  sales.forEach(s=>{
-    totalRevenue += s.total||0;
-    totalDiscount += s.discAmt||0;
-    (s.items||[]).forEach(it=>{
-      totalCOGS += (it.cost||0)*it.qty;
-      sellerCounts[it.title] = (sellerCounts[it.title]||0) + it.qty;
-    });
-  });
-  /* Goods that came back were never really sold, so they come off revenue.
-     Their cost has to come back out of cost-of-goods too — but only for the
-     copies that went back on the shelf. A damaged copy is money genuinely
-     lost, so its cost stays in and the profit figure shows the hit. */
-  const returnsTotal = round2(returnsInRange.reduce((t,r) => t + r.amount, 0));
-  let returnedCost = 0, damagedCost = 0;
-  returnsInRange.forEach(r => {
-    const sale = db.sales.find(s => s.id === r.saleId);
-    (r.items||[]).forEach(it => {
-      const cost = (it.cost != null ? it.cost
-                   : (sale && sale.items[it.idx] ? (sale.items[it.idx].cost || 0) : 0)) * it.qty;
-      if(it.condition === 'good') returnedCost += cost; else damagedCost += cost;
-    });
-  });
-  returnedCost = round2(returnedCost);
-  damagedCost = round2(damagedCost);
-  const netRevenue = round2(totalRevenue - returnsTotal);
-  const netCOGS = round2(totalCOGS - returnedCost);
-  const R = receivables();
-
-  const grossProfit = netRevenue - totalDiscount - netCOGS; // revenue after discount and returns, minus the cost of what actually stayed sold
+  const F = salesFigures(d => inBounds(B, d));
+  const T = salesFigures(d => new Date(d).toDateString() === todayStr);
+  const M = salesFigures(d => { const x = new Date(d); return x.getMonth() === thisMonth && x.getFullYear() === thisYear; });
+  const sellerCounts = F.sellerCounts;
+  const grossProfit = F.profit;
   const isLoss = grossProfit < 0;
+  const R = receivables();
 
   const mainStats = [
     {label:'Titles in Inventory', value: totalTitles, icon:'book'},
@@ -103,11 +120,12 @@ function renderDashboard(){
   document.getElementById('statGridMain').innerHTML = mainStats.map(statCardHTML).join('');
 
   const salesStats = [
-    {label:'Total Sales', value: sales.length, sub: rangeName, icon:'receipt'},
-    {label:'Total Revenue', value: money(netRevenue), sub: returnsTotal ? 'after '+money(returnsTotal)+' returned' : rangeName, cls:'good', icon:'trend'},
-    {label: isLoss?'Net Loss':'Gross Profit', value: money(Math.abs(grossProfit)), sub: damagedCost ? money(damagedCost)+' written off damaged' : rangeName, cls: isLoss?'warn':'good', icon:'coins'},
-    {label:"Today's Revenue", value: money(todayRevenue), sub:`${todayCount} sale${todayCount===1?'':'s'}`, icon:'sun', cls:'cyan'},
-    {label:"This Month's Revenue", value: money(monthRevenue), sub:`${monthCount} sale${monthCount===1?'':'s'}`, icon:'calendar'},
+    {label:'Total Sales', value: F.count, sub: rangeName, icon:'receipt'},
+    {label:'Total Revenue', value: money(F.revenue), sub: 'excl. tax' + (F.returned ? ' · after '+money(F.returned)+' returned' : ' · ' + rangeName), cls:'good', icon:'trend'},
+    {label: isLoss?'Net Loss':'Gross Profit', value: money(Math.abs(grossProfit)), sub: F.damagedCost ? money(F.damagedCost)+' written off damaged' : 'revenue minus cost of goods', cls: isLoss?'warn':'good', icon:'coins'},
+    {label:'Tax Collected', value: money(F.tax), sub: rangeName + ' · owed to the government', icon:'receipt', cls:'cyan'},
+    {label:"Today's Revenue", value: money(T.revenue), sub:`${T.count} sale${T.count===1?'':'s'} · excl. tax`, icon:'sun', cls:'cyan'},
+    {label:"This Month's Revenue", value: money(M.revenue), sub:`${M.count} sale${M.count===1?'':'s'} · excl. tax`, icon:'calendar'},
     {label:'Money Owed to You', value: money(R.totalOutstanding), sub: R.overdue ? money(R.overdue)+' overdue' : 'nothing overdue', cls: R.overdue?'warn':'good', icon:'wallet'},
     {label:'Low Stock Items', value: lowStock.length, cls: lowStock.length?'warn':'good', icon:'alert'},
   ];
@@ -137,7 +155,7 @@ function renderDashboard(){
     dueBanner.innerHTML = late.length
       ? `<div class="banner">🔔 <strong>${money(R.overdue)}</strong> to collect from ${new Set(late.map(a=>a.customer.id)).size} customer${new Set(late.map(a=>a.customer.id)).size>1?'s':''}: ${
           late.slice(0,4).map(a => escapeHtml(a.customer.name) + ' ' + money(a.bill.outstanding) + ' (' + a.status.label + ')').join(' · ')
-        }${late.length>4?'…':''} &nbsp;<a class="link-btn" onclick="switchTab('dues')">Open Dues</a></div>`
+        }${late.length>4?'…':''} &nbsp;<button type="button" class="link-btn" onclick="switchTab('dues')">Open Dues</button></div>`
       : '';
   }
 
@@ -148,4 +166,4 @@ function renderDashboard(){
       : '';
   }
 }
-
+registerView('dashboard', 'dashboard', _renderDashboard);

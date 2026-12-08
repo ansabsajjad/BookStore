@@ -8,34 +8,42 @@
 */
 
 /* ---------- Customers ---------- */
-function renderCustomers(){
+function renderCustomers(){ requestView('customers'); }
+function _renderCustomers(){
   const tbody = document.getElementById('custTableBody');
   if(!tbody) return;
-  const q = (document.getElementById('custSearch')?.value||'').toLowerCase();
-  const rows = db.customers.filter(c=>!q || c.name.toLowerCase().includes(q) || (c.phone||'').includes(q)).map(c=>{
-    const orders = db.sales.filter(s=>s.customerId===c.id);
+  const q = (document.getElementById('custSearch')?.value||'').toLowerCase().trim();
+  const qDigits = q.replace(/\D/g,'');
+  const bySale = ledgerState().salesByCustomer;     // worked out once, not once per row
+  const matching = db.customers.filter(c => !q || String(c.name).toLowerCase().includes(q)
+    || (qDigits && phoneKey(c.phone).includes(qDigits.replace(/^(0092|92|0)/,''))) || String(c.phone||'').includes(q));
+  const rows = matching.slice(0, pageLimit('customers')).map(c=>{
+    const orders = bySale.get(c.id) || [];
     const totalSpent = orders.reduce((s,o)=>s+o.total,0);
     const bal = customerBalance(c.id);
     const balCell = isZero(bal) ? '<span class="muted">—</span>'
                   : bal > 0 ? '<strong class="low">' + money(bal) + '</strong>'
                             : '<span class="pill ok">' + money(-bal) + ' credit</span>';
-    return `<tr data-cust-row="${c.id}">
+    return `<tr data-cust-row="${escapeHtml(c.id)}">
       <td>${escapeHtml(c.name)}</td>
       <td>${escapeHtml(c.phone||'-')}</td>
       <td>${money(totalSpent)}</td>
       <td>${orders.length}</td>
       <td>${balCell}</td>
       <td class="nowrap">
-        <button class="small btn secondary" onclick="openCustomerModal('${attrStr(c.id)}')">Edit</button>
-        <button class="small btn danger" onclick="deleteCustomer('${attrStr(c.id)}')">Delete</button>
-        <a class="link-btn" onclick="viewCustomerHistory('${attrStr(c.id)}')">View Purchases</a>
+        <button class="small btn secondary" onclick="openCustomerModal('${attrStr(c.id)}')" aria-label="Edit ${escapeHtml(c.name)}">Edit</button>
+        <button class="small btn danger" onclick="deleteCustomer('${attrStr(c.id)}')" aria-label="Delete ${escapeHtml(c.name)}">Delete</button>
+        <button type="button" class="link-btn" onclick="viewCustomerHistory('${attrStr(c.id)}')">View Purchases</button>
         ${bal > 0.005 ? `<button class="small btn" onclick="openPayModal('${attrStr(c.id)}')">Receive Payment</button>` : ''}
       </td>
     </tr>`;
   });
-  tbody.innerHTML = rows.join('') || '<tr><td colspan="6" class="muted">No customers yet — use + Add Customer, or they\'re added automatically when you complete a sale with a name.</td></tr>';
-  populateBillingBookList();
+  tbody.innerHTML = rows.join('') + moreRowHTML('customers', matching.length, 6)
+    || (db.customers.length
+        ? '<tr><td colspan="6" class="muted">No customers match this search.</td></tr>'
+        : '<tr><td colspan="6" class="muted">No customers yet — use + Add Customer, or they\'re added automatically when you complete a sale with a name.</td></tr>');
 }
+registerView('customers', 'customers', _renderCustomers);
 
 /* ---------- Add / Edit customer ----------
    Same record billing creates on its own, so a customer added here is picked
@@ -194,15 +202,14 @@ async function deleteCustomer(customerId){
     if(msg) box.textContent = msg; else if(/phone|number|digits|\+/i.test(box.textContent)) box.textContent = '';
   });
   m.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target.tagName === 'INPUT'){ e.preventDefault(); saveCustomer(); } });
-  document.addEventListener('keydown', e => { if(e.key === 'Escape' && m.classList.contains('show')) closeCustomerModal(); });
+  /* Escape is handled in one place for every dialog (13-widgets.js), so it
+     only ever closes the one on top. */
 })();
 
 function viewCustomerHistory(customerId){
   const c = db.customers.find(x=>x.id===customerId);
   if(!c) return;
-  const cur = db.settings.currency;
-  const orders = db.sales
-    .filter(s=>s.customerId===customerId)
+  const orders = (ledgerState().salesByCustomer.get(customerId) || []).slice()
     .sort((a,b)=>new Date(b.date)-new Date(a.date));
 
   if(orders.length===0){ toast('No purchases yet for '+c.name); return; }
@@ -216,7 +223,7 @@ function viewCustomerHistory(customerId){
   document.querySelectorAll('#custTableBody tr.expand-row').forEach(r=>r.remove());
   if(already) return;   // second click collapses it
 
-  const anchor = document.querySelector('#custTableBody tr[data-cust-row="'+customerId+'"]');
+  const anchor = document.querySelector('#custTableBody tr[data-cust-row="'+cssId(customerId)+'"]');
   if(!anchor) return;
 
   const tr = document.createElement('tr');
@@ -239,45 +246,3 @@ function viewCustomerHistory(customerId){
   </td>`;
   anchor.insertAdjacentElement('afterend', tr);
 }
-
-function renderInventory(){
-  const q = (document.getElementById('invSearch')?.value||'').toLowerCase();
-  const catFilter = document.getElementById('invCategoryFilter')?.value||'';
-  const tbody = document.getElementById('invTableBody');
-  tbody.innerHTML='';
-  populateCategoryOptions();
-  const filtered = db.books.filter(b=>
-    (!q || b.title.toLowerCase().includes(q) || (b.author||'').toLowerCase().includes(q) || (b.isbn||'').toLowerCase().includes(q))
-    && (!catFilter || b.category===catFilter)
-  ).sort((a,b)=>a.title.localeCompare(b.title));
-
-  filtered.forEach(b=>{
-    const low = isLowStock(b);
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>${escapeHtml(b.title)}</td>
-      <td>${escapeHtml(b.author||'-')}</td>
-      <td>${escapeHtml(b.category||'-')}</td>
-      <td>${money(b.price)}</td>
-      <td class="${low?'low':''}">${b.stock}${low?' ⚠':''}</td>
-      <td>
-        <button class="small btn secondary" onclick="editBook('${attrStr(b.id)}')">Edit</button>
-        <button class="small btn danger" onclick="deleteBook('${attrStr(b.id)}')">Delete</button>
-      </td>`;
-    tbody.appendChild(tr);
-  });
-  document.getElementById('invSummary').textContent = `${db.books.length} titles • ${db.books.reduce((s,b)=>s+b.stock,0)} units in stock`;
-  renderDashboard();
-}
-
-function populateBillingBookList(){
-  const dl = document.getElementById('allBooksList');
-  if(dl) dl.innerHTML = db.books.map(b=>`<option value="${escapeHtml(b.title)}">`).join('');
-  const supSel = document.getElementById('purSupplier');
-  if(supSel){
-    const cur = supSel.value;
-    supSel.innerHTML = '<option value="">-- none --</option>' + db.suppliers.map(s=>`<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
-    supSel.value = cur;
-  }
-}
-

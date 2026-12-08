@@ -36,11 +36,50 @@ function fmtAmount(n){
     minimumFractionDigits: 2, maximumFractionDigits: 2
   });
 }
-function money(n){ return db.settings.currency + fmtAmount(n); }
+/* The currency symbol is already restricted to plain characters when it is
+   saved or loaded (cleanCurrency); it is escaped here as well because money()
+   is dropped straight into HTML all over the app. */
+function money(n){ return escapeHtml(db.settings.currency) + fmtAmount(n); }
+/* The same, for plain text (messages, textContent) — never put into HTML. */
+function moneyText(n){ return db.settings.currency + fmtAmount(n); }
 
+/* Accepts anything — numbers, null, undefined — so a hand-edited or imported
+   record with a numeric title can never crash a screen. */
 function escapeHtml(str){
-  if(!str) return '';
-  return str.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  if(str === null || str === undefined) return '';
+  return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+/* For an id or other value dropped into a CSS selector. */
+function cssId(v){
+  const s = String(v == null ? '' : v);
+  return (window.CSS && CSS.escape) ? CSS.escape(s) : s.replace(/["\\\]\[]/g, '\\$&');
+}
+
+/* ---------- Long tables: 100 rows at a time ----------
+   Inventory, Sales History, Customers and Purchases show the first 100 rows
+   and a "Show more" row at the bottom. Searching or changing a filter starts
+   again from the top. */
+const PAGE_SIZE = 100;
+const pageLimits = {};
+function pageLimit(view){ return pageLimits[view] || PAGE_SIZE; }
+function resetPage(view){ pageLimits[view] = PAGE_SIZE; }
+function moreRowHTML(view, total, cols){
+  const left = total - pageLimit(view);
+  if(left <= 0) return '';
+  return '<tr class="more-row"><td colspan="' + cols + '"><button class="btn secondary small" type="button" onclick="showMoreRows(\'' + view + '\')">'
+       + 'Show ' + Math.min(left, PAGE_SIZE) + ' more <span class="muted">(' + left + ' not shown)</span></button></td></tr>';
+}
+function showMoreRows(view){
+  pageLimits[view] = pageLimit(view) + PAGE_SIZE;
+  renderViewNow(view);
+}
+
+/* Search boxes wait for a short pause in typing instead of redrawing a long
+   table on every key. */
+const _debounceTimers = {};
+function debounce(key, fn, ms){
+  clearTimeout(_debounceTimers[key]);
+  _debounceTimers[key] = setTimeout(fn, ms == null ? 150 : ms);
 }
 
 
@@ -127,6 +166,7 @@ function setRange(scope, key){
       from.value = dateInputValue(f); to.value = dateInputValue(t);
     }
   }
+  if(typeof resetPage === 'function') resetPage(scope === 'dash' ? 'dashboard' : scope);
   paintRange(scope);
   rerenderRange(scope);
   if(typeof refreshClears === 'function') refreshClears();
